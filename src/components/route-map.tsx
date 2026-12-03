@@ -11,19 +11,23 @@ export interface MapStop {
 }
 
 const COLOURS: Record<MapStop["kind"], string> = {
-  end: "#262a2e",
-  charge: "#0c5a3c",
-  night: "#262a2e",
+  end: "#111111",
+  charge: "#1f8a4c",
+  night: "#111111",
   break: "#f4c20d",
-  backup: "#9aa5a0",
+  backup: "#a6a6a6",
 };
 
-/** Route line with the plan's stops. Leaflet loads only in the browser. */
+/**
+ * Map of a route and its stops, or just of the chosen places before a plan
+ * exists. Leaflet loads only in the browser.
+ */
 export function RouteMap({ line, stops }: { line: [number, number][]; stops: MapStop[] }) {
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let map: import("leaflet").Map | undefined;
+    let watcher: ResizeObserver | undefined;
     let cancelled = false;
     (async () => {
       const L = (await import("leaflet")).default;
@@ -33,7 +37,7 @@ export function RouteMap({ line, stops }: { line: [number, number][]; stops: Map
         attribution: "&copy; OpenStreetMap contributors",
         maxZoom: 18,
       }).addTo(map);
-      const path = L.polyline(line, { color: "#262a2e", weight: 5, opacity: 0.9 }).addTo(map);
+      const path = line.length ? L.polyline(line, { color: "#111111", weight: 5, opacity: 0.9 }).addTo(map) : null;
       for (const s of stops) {
         const size = s.kind === "backup" ? 10 : s.kind === "break" ? 13 : 17;
         L.marker([s.lat, s.lng], {
@@ -48,10 +52,18 @@ export function RouteMap({ line, stops }: { line: [number, number][]; stops: Map
           .bindPopup(s.label)
           .addTo(map);
       }
-      map.fitBounds(path.getBounds(), { padding: [18, 18] });
+      if (path) map.fitBounds(path.getBounds(), { padding: [18, 18] });
+      else if (stops.length)
+        map.fitBounds(L.latLngBounds(stops.map((s) => [s.lat, s.lng])), { padding: [60, 60], maxZoom: 9 });
+      else map.setView([22.5, 79], 5); // all of India
+      // The map can start hidden (phone layout) or change size with the window.
+      const live = map;
+      watcher = new ResizeObserver(() => live.invalidateSize());
+      watcher.observe(ref.current);
     })();
     return () => {
       cancelled = true;
+      watcher?.disconnect();
       map?.remove();
     };
   }, [line, stops]);

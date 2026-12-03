@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { PinIcon } from "./icons";
 import { Sheet } from "./sheet";
+import type { SavedPlace } from "@/lib/places";
 import type { Place } from "@/lib/trips";
 
 const looksLikeMapsLink = (text: string) => /google\.[a-z.]+\/maps|maps\.app\.goo\.gl/i.test(text);
@@ -12,11 +14,14 @@ const looksLikeMapsLink = (text: string) => /google\.[a-z.]+\/maps|maps\.app\.go
  */
 export function PlaceSheet({
   title,
+  saved = [],
   onPick,
   onTrip,
   onClose,
 }: {
   title: string;
+  /** The traveller's named places, offered before they type anything. */
+  saved?: SavedPlace[];
   onPick: (place: Place) => void;
   /** Called with every stop when a directions link was pasted. */
   onTrip: (stops: Place[]) => void;
@@ -87,11 +92,35 @@ export function PlaceSheet({
           );
         })}
       </div>
-      {matches.length === 0 && !note ? (
-        <p className="hint" style={{ marginTop: 14 }}>
-          Paste a Google Maps directions link to fill in the start, destination and any stops in
-          one go.
-        </p>
+      {matches.length === 0 && !note && text.trim().length < 3 ? (
+        <>
+          {saved.length > 0 ? (
+            <>
+              <p className="section-title">Saved places</p>
+              <div className="rows">
+                {saved.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className="rowline"
+                    onClick={() => onPick({ label: p.name, lat: p.lat, lng: p.lng })}
+                  >
+                    <PinIcon />
+                    <span>
+                      <strong>{p.name}</strong>
+                      <small>{p.label}</small>
+                    </span>
+                    <span />
+                  </button>
+                ))}
+              </div>
+            </>
+          ) : null}
+          <p className="hint" style={{ marginTop: 14 }}>
+            Paste a Google Maps directions link to fill in the start, destination and any stops in
+            one go.{saved.length === 0 ? " Save Home, Work and other regular places under You." : ""}
+          </p>
+        </>
       ) : null}
     </Sheet>
   );

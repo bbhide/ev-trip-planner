@@ -1,6 +1,7 @@
 /**
  * Creates a local development account with an XEV 9S in its garage.
- * For local testing only: never run against a real deployment.
+ * For local testing only: never run against a real deployment. Stop the dev
+ * server first, so two processes are not writing the database at once.
  *
  *   npx tsx scripts/seed-dev.ts
  */

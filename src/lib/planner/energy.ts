@@ -54,7 +54,9 @@ export function consumptionWhPerKm(v: Vehicle, c: DrivingConditions): number {
   const tractionWhPerKm = (wheelWhPerKm / v.drivetrainEff) * stopGo;
   const loadsWhPerKm =
     ((v.auxKw + hvacLoadKw(v, c.ambientC, c.acOn)) * 1000) / speed;
-  return (tractionWhPerKm + loadsWhPerKm) * (c.calibration ?? 1);
+  // A cold battery gives up less of its energy: about 0.6% per degree below 15 °C.
+  const cold = 1 + Math.max(0, 15 - c.ambientC) * 0.006;
+  return (tractionWhPerKm * cold + loadsWhPerKm) * (c.calibration ?? 1);
 }
 
 /**
@@ -156,14 +158,16 @@ export function calibrationFromObservedRange(
 
 /**
  * Walks the route and returns cumulative distance, driving time and energy
- * every `stepKm`. `elevationAt` (optional) gives altitude in metres for a
- * profile index, used to add climbing energy and credit regeneration.
+ * every `stepKm`. `tempAtKm`, when given, supplies the air temperature at a
+ * route position so heat and cold are charged where they occur; otherwise
+ * the single temperature in the settings applies throughout.
  */
 export function buildProfile(
   route: RouteData,
   v: Vehicle,
   s: TripSettings,
   stepKm = 0.5,
+  tempAtKm?: (km: number) => number,
 ): ProfilePoint[] {
   const pts: ProfilePoint[] = [
     { ...route.path[0], km: 0, min: 0, kwh: 0 },
@@ -176,10 +180,13 @@ export function buildProfile(
   for (let i = 1; i < route.path.length; i++) {
     const d = haversineKm(route.path[i - 1], route.path[i]);
     if (d === 0) continue;
-    const key = Math.round(route.segSpeedKmh[i] || 40);
+    const speed = Math.round(route.segSpeedKmh[i] || 40);
+    // Whole degrees are plenty: the model moves about 0.5% per degree.
+    const temp = Math.round(tempAtKm ? tempAtKm(km) : s.ambientC);
+    const key = speed * 200 + (temp + 60);
     let m = cache.get(key);
     if (!m) {
-      m = segmentModel(v, key, s);
+      m = segmentModel(v, speed, temp === s.ambientC ? s : { ...s, ambientC: temp });
       cache.set(key, m);
     }
     km += d;

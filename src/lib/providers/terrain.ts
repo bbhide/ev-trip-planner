@@ -1,4 +1,4 @@
-import type { LatLng, ProfilePoint } from "../planner/types";
+import type { ProfilePoint } from "../planner/types";
 import { fetchJson } from "./http";
 
 /**
@@ -41,32 +41,4 @@ export async function fetchElevations(profile: ProfilePoint[]): Promise<(number 
     }
   }
   return elev;
-}
-
-/**
- * Typical daytime temperature along the route on the travel date, from the
- * forecast. Returns null when the date is outside the forecast window.
- */
-export async function fetchDaytimeTempC(points: LatLng[], dateIso: string): Promise<number | null> {
-  const date = dateIso.slice(0, 10);
-  const days = (new Date(`${date}T00:00:00Z`).getTime() - Date.now()) / 864e5;
-  if (days < -1 || days > 14) return null;
-  try {
-    const lat = points.map((p) => p.lat.toFixed(3)).join(",");
-    const lng = points.map((p) => p.lng.toFixed(3)).join(",");
-    const data = await fetchJson<
-      { hourly: { temperature_2m: number[] } } | { hourly: { temperature_2m: number[] } }[]
-    >(
-      `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}` +
-        `&hourly=temperature_2m&start_date=${date}&end_date=${date}&timezone=auto`,
-      { timeoutMs: 12_000 },
-    );
-    const temps = (Array.isArray(data) ? data : [data]).flatMap((d) =>
-      d.hourly.temperature_2m.slice(8, 20),
-    );
-    if (!temps.length) return null;
-    return Math.round(temps.reduce((a, b) => a + b, 0) / temps.length);
-  } catch {
-    return null;
-  }
 }

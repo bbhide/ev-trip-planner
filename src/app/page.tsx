@@ -3,6 +3,7 @@ import { PlanScreen } from "@/components/plan-screen";
 import { assistantConfigured } from "@/lib/assistant";
 import { currentUser } from "@/lib/auth";
 import { listGarage, loadBrief } from "@/lib/garage";
+import { listPlaces } from "@/lib/places";
 import { getTrip, listTrips } from "@/lib/trips";
 import { vehicleName } from "@/lib/vehicles/catalog";
 
@@ -29,6 +30,7 @@ export default async function Home({ searchParams }: PageProps<"/">) {
       initialBrief={loadBrief(user.id)}
       recent={trip ? [] : listTrips(user.id).slice(0, 3)}
       initialTrip={trip}
+      savedPlaces={listPlaces(user.id)}
       assistantAvailable={assistantConfigured()}
     />
   );

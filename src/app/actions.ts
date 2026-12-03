@@ -6,7 +6,8 @@ import { currentUser, endSession, hashPassword, startSession, verifyPassword } f
 import { db } from "@/lib/db";
 import { addCar, removeCar, saveBrief, setDefaultCar } from "@/lib/garage";
 import { normaliseBrief, type TripBrief } from "@/lib/planner/brief";
-import { deleteTrip } from "@/lib/trips";
+import { addPlace, removePlace, type SavedPlace } from "@/lib/places";
+import { deleteTrip, type Place } from "@/lib/trips";
 import { getVehicle } from "@/lib/vehicles/catalog";
 
 export interface FormState {
@@ -93,4 +94,21 @@ export async function deleteTripAction(form: FormData): Promise<void> {
   if (!user) redirect("/login");
   deleteTrip(user.id, Number(form.get("id")));
   revalidatePath("/trips");
+}
+
+/** Saves a named place such as Home or Work and returns the updated list. */
+export async function addPlaceAction(name: string, place: Place): Promise<{ places?: SavedPlace[]; error?: string }> {
+  const user = await currentUser();
+  if (!user) redirect("/login");
+  try {
+    return { places: addPlace(user.id, name, place) };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Could not save that place." };
+  }
+}
+
+export async function removePlaceAction(id: number): Promise<SavedPlace[]> {
+  const user = await currentUser();
+  if (!user) redirect("/login");
+  return removePlace(user.id, id);
 }

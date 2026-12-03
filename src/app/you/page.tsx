@@ -1,9 +1,11 @@
 import { redirect } from "next/navigation";
 import { signOut } from "../actions";
 import { SavedBrief } from "@/components/saved-brief";
+import { SavedPlaces } from "@/components/saved-places";
 import { ASSISTANT_MODEL, assistantConfigured } from "@/lib/assistant";
 import { currentUser } from "@/lib/auth";
 import { loadBrief } from "@/lib/garage";
+import { listPlaces } from "@/lib/places";
 
 export default async function YouPage() {
   const user = await currentUser();
@@ -18,6 +20,9 @@ export default async function YouPage() {
       <div className="screen">
         <h2 className="section-title">Your usual trip</h2>
         <SavedBrief initial={loadBrief(user.id)} />
+
+        <h2 className="section-title">Saved places</h2>
+        <SavedPlaces initial={listPlaces(user.id)} />
 
         <h2 className="section-title">Trip assistant</h2>
         <div className="panel">

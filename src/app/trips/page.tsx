@@ -11,11 +11,11 @@ export default async function TripsPage() {
   const trips = listTrips(user.id);
   return (
     <>
-      <header className="screen-head">
+      <header className="screen-head is-wide">
         <h1>Trips</h1>
         <p className="muted">Every plan you make is kept here, newest first.</p>
       </header>
-      <div className="screen">
+      <div className="screen is-wide">
         {trips.length === 0 ? (
           <div className="empty">
             <h2>No trips yet</h2>
@@ -27,6 +27,7 @@ export default async function TripsPage() {
             </p>
           </div>
         ) : null}
+        <div className="cards">
         {trips.map((t) => (
           <div key={t.id} className={`tripcard ${t.feasible ? "" : "is-stuck"}`}>
             <Link href={`/?trip=${t.id}`} style={{ color: "inherit", textDecoration: "none", display: "block" }}>
@@ -47,6 +48,7 @@ export default async function TripsPage() {
             </form>
           </div>
         ))}
+        </div>
       </div>
     </>
   );

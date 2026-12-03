@@ -11,6 +11,7 @@ import { currentUser } from "@/lib/auth";
 import { listGarage, saveBrief } from "@/lib/garage";
 import { normaliseBrief } from "@/lib/planner/brief";
 import { searchPlaces } from "@/lib/providers/geocode";
+import { listPlaces } from "@/lib/places";
 import { getTrip, runTrip } from "@/lib/trips";
 
 export const maxDuration = 300;
@@ -68,6 +69,7 @@ export async function POST(request: Request) {
             brief: normaliseBrief(body.brief),
             draft: body.draft ?? {},
             openTrip: body.tripId ? getTrip(user.id, Number(body.tripId)) : null,
+            savedPlaces: listPlaces(user.id),
           },
           {
             client: new Anthropic(),

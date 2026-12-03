@@ -15,6 +15,7 @@
 
 # next.js
 /.next/
+/.next-check/
 /out/
 
 # production
@@ -41,7 +42,7 @@ yarn-error.log*
 next-env.d.ts
 
 # local data
-/data/app.db*
+/data/*.db*
 /data/chargers/*.json
 .env*.local
 !.env.example

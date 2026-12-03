@@ -4,8 +4,11 @@
  *   npx tsx scripts/plan.ts "19.2341602,72.8389009" "27.3643715,75.4031624" \
  *     [--via "lat,lng;lat,lng"] [--depart 2026-12-05T06:00] [--cruise 100] [--vehicle id] [--json]
  */
-import { planRoutes } from "../src/lib/service";
 import { getVehicle } from "../src/lib/vehicles/catalog";
+
+// The planner caches charger lookups in SQLite. Keep that cache in a file of
+// its own so this script never opens the app's database while the app runs.
+process.env.DATABASE_PATH ??= "data/cli-cache.db";
 
 const args = process.argv.slice(2);
 const flag = (name: string) => {
@@ -21,6 +24,7 @@ const t = (iso: string) => iso.slice(5).replace("T", " ");
 
 async function main() {
   const vehicle = getVehicle(flag("vehicle") ?? "mahindra-xev9s-79")!;
+  const { planRoutes } = await import("../src/lib/service");
   const res = await planRoutes({
     origin: point(args[0], flag("from") ?? "Origin"),
     destination: point(args[1], flag("to") ?? "Destination"),
@@ -29,9 +33,11 @@ async function main() {
     settings: {
       departAt: flag("depart") ?? "2026-12-05T06:00",
       cruiseKmh: Number(flag("cruise") ?? 100),
-      ambientC: Number(flag("temp") ?? 26),
+      ...(flag("temp") ? { ambientC: Number(flag("temp")) } : {}),
       passengers: Number(flag("pax") ?? 2),
     },
+    // Without --temp, look up the weather for the travel dates.
+    autoTemperature: !flag("temp"),
   });
   if (args.includes("--json")) {
     console.log(JSON.stringify(res.options.map((o) => o.plan), null, 1));
@@ -70,6 +76,18 @@ async function main() {
       if (e.type === "arrive") console.log(`${t(e.at)}  ARRIVE ${e.label} at ${Math.round(e.soc)}%`);
     }
     if (plan.warnings.length) console.log("warnings:\n - " + plan.warnings.join("\n - "));
+    if (o.weather) {
+      const w = o.weather;
+      console.log(
+        `weather (${w.source}): ${w.minC} to ${w.maxC} C; ${w.impactPct}% energy vs a mild day (${w.impactKm} km of range); ` +
+          w.points.map((p) => `km ${p.km} ${t(p.at)} ${p.tempC}C`).join(", "),
+      );
+      for (const n of w.notes) console.log(` - ${n}`);
+    }
+    for (const leg of o.advice?.legs ?? []) {
+      console.log(`[${leg.pace}] ${leg.from} -> ${leg.to}: ${leg.headline}`);
+      for (const n of leg.notes) console.log(`     ${n}`);
+    }
   }
 }
 

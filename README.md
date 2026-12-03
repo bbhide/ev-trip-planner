@@ -1,7 +1,7 @@
 # Charge Yatra
 
 Plans long EV drives in India around chargers you can count on. It is built
-for a phone: sign in, add your car, say where you are going, and get an
+for a phone first and opens out on a desktop: sign in, add your car, say where you are going, and get an
 hour-by-hour itinerary with where to charge, from what level to what level,
 for how long, where to eat and rest, where to halt for the night, and which
 backup charger you can still reach if a stop lets you down.
@@ -13,8 +13,9 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:3000 (on a phone, or a narrow browser window), create an
-account, add a car, plan a trip. `npx tsx scripts/seed-dev.ts` creates a
+Open http://localhost:3000, create an account, add a car, plan a trip. On a
+phone it is a single column with a tab bar; from 900 px wide the form or trip
+details sit on the left and the map fills the rest. `npx tsx scripts/seed-dev.ts` creates a
 ready-made local account instead. Copy `.env.example` to `.env.local` to add
 keys; none are required.
 
@@ -22,6 +23,14 @@ keys; none are required.
 npm test          # planner, trip brief and assistant tests
 npx tsx scripts/plan.ts "19.2342,72.8389" "27.3644,75.4032" --from Mumbai --to "Khatu Shyam"
 ```
+
+## Look
+
+Black on white with grey-filled controls, set in Inter. Icons are the app's
+own, drawn as solid shapes (`src/components/icons.tsx`). Yellow is kept for
+the kilometre-stone brand mark and the itinerary; green, amber and red only
+carry meaning (battery, caution, risk). All styling is in
+`src/app/globals.css`.
 
 ## Three layers
 
@@ -52,24 +61,43 @@ there is nothing extra to deploy; set `ANTHROPIC_API_KEY` to turn it on.
 
 1. **Route.** OSRM returns the fastest route and alternatives, with a speed
    for every segment. Add places to pass through to pin a particular highway.
-2. **Energy.** `src/lib/planner/energy.ts` models drag, rolling resistance,
-   drivetrain losses, climate control and electrical loads, then adds climbing
-   from elevation data. Inputs: your highway speed, people and luggage,
-   temperature (from the forecast when the date allows), and traffic. Each
-   car's parameters are tuned to published real-world range tests; giving your
-   own observed range in the garage re-tunes them to you.
-3. **Chargers.** Every charger near the route gets a dependability score out
+2. **Weather.** For the travel dates the app looks up hourly weather at points
+   along the route (the forecast when the trip is within about twelve days,
+   otherwise the same dates last year). Temperature is applied where and when
+   the car is expected to be: the trip is planned once on a rough timetable,
+   then again on the real one. The trip view shows the temperatures met and
+   what they cost against a mild day.
+3. **Energy.** `src/lib/planner/energy.ts` models drag, rolling resistance,
+   drivetrain losses, climate control, cold-battery losses and electrical
+   loads, then adds climbing from elevation data. Each car's parameters are
+   tuned to published real-world range tests; giving your own observed range
+   in the garage re-tunes them to you.
+4. **Chargers.** Every charger near the route gets a dependability score out
    of 100 (`scoring.ts`): recent reviews count most (a review loses half its
    weight every 120 days, and recent "not working" reports are penalised
    hard), then overall rating, power, number of plugs, network and food.
-4. **Stops.** `plan.ts` finds the chain of chargers that minimises total time
+5. **Stops.** `plan.ts` finds the chain of chargers that minimises total time
    plus risk, subject to your battery rules: reach every charger with a buffer
    (30% by default), normally charge to 80%, and prefer stops that have a
    reachable backup. If no chain satisfies the rules it loosens them one at a
    time and says which.
-5. **People.** The itinerary then adds a break after each long stretch at the
+6. **People.** The itinerary then adds a break after each long stretch at the
    wheel, lines meals up with charging stops (and keeps charging while you
    eat), and halts for the night when the day runs out.
+7. **Driving guidance.** `advice.ts` reads the finished plan and says, for each
+   stretch between stops, whether to hold back, drive to plan or use the spare
+   charge, with what ten km/h either way would do to the arrival level, plus
+   notes on climbs, heat or cold and time of day. It also shows what speed
+   costs in today's conditions. All of it is calculated; none is free-written.
+
+## Everyday conveniences
+
+- **Saved places.** Name the places you use often (Home, Work, Village house)
+  under You. They appear first when choosing a start or destination, a new
+  trip starts from Home, and the assistant knows them by name.
+- **Return journey.** Every trip has a "Plan the return journey" button. It
+  asks only when you leave and how much charge you set off with, then plans
+  the same places in reverse with the same car and brief.
 
 ## Charger data
 
@@ -96,5 +124,8 @@ snapshots that go stale, not something to ship.
   Treat the other cars' mass and drag figures as placeholders.
 - Accounts are email and password in a local SQLite file: no email
   verification or password reset.
-- Wind, rain and battery ageing are not modelled; the side of the highway a
-  charger sits on is not known.
+- Wind, rain and battery ageing are not in the energy numbers (rain, fog and
+  strong wind in the forecast are flagged as cautions); the side of the
+  highway a charger sits on is not known.
+- Traffic guidance is general knowledge about Indian highways, not live
+  traffic.

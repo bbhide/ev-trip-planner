@@ -58,6 +58,8 @@ export interface AssistantInput {
   draft: TripDraft;
   /** The trip currently open in the app, if any. */
   openTrip?: PlannedTrip | null;
+  /** Places the traveller has named, such as Home or Work. */
+  savedPlaces?: (Place & { name: string })[];
 }
 
 export interface AssistantDeps {
@@ -77,10 +79,13 @@ Because of that split, every distance, time, battery percentage, charger name an
 
 Working with the tools:
 - When the traveller mentions who is coming, how hurried they are, or why they are travelling, update the brief with set_trip_brief before planning, so the change is saved and visible to them.
-- Resolve every place with find_place before planning, unless the Current state block already has coordinates for it. If the matches are ambiguous in a way that matters (different cities), ask which one they mean.
+- Saved places in the Current state block (Home, Work and so on) already have coordinates: use them directly when the traveller names one.
+- Resolve every other place with find_place before planning, unless the Current state block already has coordinates for it. If the matches are ambiguous in a way that matters (different cities), ask which one they mean.
 - plan_trip needs a start, a destination and a departure time. If the departure time is missing, ask for it or propose 6:00 am on the day they mentioned and say that you assumed it.
 - To hit an arrival deadline, plan once, look at the arrival time, then re-plan with an adjusted departure. Two or three attempts are enough; tell them the departure time that works.
 - The planner picks roads on its own. To hold it to a particular highway, add places on that highway as via points.
+- For a return journey, plan the same places in reverse. Unless they say they will charge at the destination, start from the battery level the outward plan arrives with (start_soc).
+- Each plan carries the weather met along the way and driving guidance per stretch (where to hold back, where there is charge to spare). Use those when asked how to drive or what the weather does; do not invent your own figures.
 - If a plan comes back infeasible, read its warnings, tell the traveller what the gap is, and try the obvious alternative (another route option, a via point, a higher charge limit) before giving up.
 
 How to reply:
@@ -203,6 +208,23 @@ export function summarisePlan(result: PlanResponse) {
       limits_loosened: plan.relaxed,
       warnings: plan.warnings,
       rest_breaks: plan.events.filter((e) => e.type === "break").length,
+      weather: o.weather
+        ? {
+            source: o.weather.source === "forecast" ? "forecast" : "same dates last year",
+            coldest_c: o.weather.minC,
+            hottest_c: o.weather.maxC,
+            extra_energy_vs_mild_day_pct: o.weather.impactPct,
+            range_lost_km: o.weather.impactKm,
+            cautions: o.weather.notes,
+          }
+        : "not looked up",
+      driving_guidance: (o.advice?.legs ?? []).map((l) => ({
+        from: l.from,
+        to: l.to,
+        km: `${Math.round(l.fromKm)}-${Math.round(l.toKm)}`,
+        pace: l.pace,
+        advice: [l.headline, ...l.notes],
+      })),
       charging_stops: charges.map((c) => ({
         km: Math.round(c.placed.km),
         charger: c.placed.charger.name,
@@ -252,6 +274,7 @@ function stateBlock(input: AssistantInput): string {
       purpose: `${input.brief.goal} (${GOALS[input.brief.goal].label})`,
       effects: derived.because,
     },
+    saved_places: (input.savedPlaces ?? []).map((p) => ({ name: p.name, ...place(p) })),
     trip_form: {
       origin: place(input.draft.origin),
       destination: place(input.draft.destination),

@@ -14,7 +14,7 @@ export default async function GaragePage() {
   const cars = listGarage(user.id);
   return (
     <>
-      <header className="screen-head">
+      <header className="screen-head is-wide">
         <h1>Garage</h1>
         <p className="muted">
           {cars.length
@@ -22,7 +22,8 @@ export default async function GaragePage() {
             : "Add the car you drive. Every plan starts from its real range."}
         </p>
       </header>
-      <div className="screen">
+      <div className="screen is-wide">
+        <div className="cards" style={{ marginBottom: 14 }}>
         {cars.map((car) => {
           const ranges = SPEEDS.map((speed) => {
             const wh = consumptionWhPerKm(car.vehicle, {
@@ -66,7 +67,7 @@ export default async function GaragePage() {
               </details>
               <div className="car-actions">
                 {car.isDefault ? (
-                  <span className="tag is-stone" style={{ color: "var(--asphalt)", alignSelf: "center" }}>
+                  <span className="tag is-stone" style={{ alignSelf: "center" }}>
                     Default car
                   </span>
                 ) : (
@@ -87,6 +88,7 @@ export default async function GaragePage() {
             </article>
           );
         })}
+        </div>
         <AddCar
           openAtStart={cars.length === 0}
           options={VEHICLES.map((v) => ({

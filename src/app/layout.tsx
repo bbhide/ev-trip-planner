@@ -1,11 +1,10 @@
 import type { Metadata, Viewport } from "next";
-import { Overpass } from "next/font/google";
-import { TabBar } from "@/components/tab-bar";
+import { Inter } from "next/font/google";
+import { Nav } from "@/components/nav";
 import { currentUser } from "@/lib/auth";
 import "./globals.css";
 
-// Overpass descends from Highway Gothic, the lettering of road signs.
-const overpass = Overpass({ variable: "--font-overpass", subsets: ["latin"] });
+const inter = Inter({ variable: "--font-inter", subsets: ["latin"] });
 
 export const metadata: Metadata = {
   title: "Charge Yatra",
@@ -17,17 +16,17 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
-  themeColor: "#0c5a3c",
+  themeColor: "#111111",
 };
 
 export default async function RootLayout({ children }: LayoutProps<"/">) {
   const user = await currentUser();
   return (
-    <html lang="en" className={overpass.variable}>
+    <html lang="en" className={inter.variable}>
       <body>
-        <div className={`app ${user ? "has-tabs" : ""}`}>
+        <div className={`app ${user ? "has-nav" : ""}`}>
+          {user ? <Nav userName={user.name} /> : null}
           {children}
-          {user ? <TabBar /> : null}
         </div>
       </body>
     </html>

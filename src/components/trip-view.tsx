@@ -1,9 +1,10 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { BackIcon } from "./icons";
+import { BackIcon, ReturnIcon } from "./icons";
 import { RouteMap, type MapStop } from "./route-map";
 import { pc, span, spanShort, when } from "@/lib/format";
+import type { Advice, LegAdvice, WeatherSummary } from "@/lib/planner/advice";
 import type { PlacedCharger, TripEvent, TripSettings } from "@/lib/planner/types";
 import type { RoutePlan } from "@/lib/service";
 import type { PlannedTrip } from "@/lib/trips";
@@ -161,6 +162,7 @@ function StopCard({ e, n, of, settings }: { e: Charge; n: number; of: number; se
 }
 
 function Timeline({ option }: { option: RoutePlan }) {
+  const legAt = new Map((option.advice?.legs ?? []).map((l) => [l.eventIndex, l]));
   return (
     <div className="road">
       {option.plan.events.map((e, i) => {
@@ -181,6 +183,7 @@ function Timeline({ option }: { option: RoutePlan }) {
                   Drive {Math.round(e.distanceKm)} km, {span(e.driveMin)}.
                 </strong>{" "}
                 Battery {pc(e.socStart)} to {pc(e.socEnd)}.
+                {legAt.has(i) ? <span className={`pace is-${legAt.get(i)!.pace}`}>{legAt.get(i)!.headline}</span> : null}
               </p>
             );
           case "break":
@@ -233,11 +236,114 @@ function Timeline({ option }: { option: RoutePlan }) {
   );
 }
 
+const PACE_LABEL: Record<LegAdvice["pace"], string> = {
+  ease: "Hold back",
+  steady: "Drive to plan",
+  spare: "Charge to spare",
+};
+
+function Weather({ weather }: { weather: WeatherSummary }) {
+  const costs = weather.impactPct >= 0.5;
+  const helps = weather.impactPct <= -0.5;
+  return (
+    <section className="weather" aria-label="Weather on the way">
+      <div className="weather-strip">
+        {weather.points.map((p) => (
+          <div key={p.km}>
+            <small>km {p.km}</small>
+            <strong>{p.tempC}°</strong>
+            <span>{when(p.at, false)}</span>
+          </div>
+        ))}
+      </div>
+      <p className="small">
+        <strong>
+          {weather.minC}° to {weather.maxC}° on the way.
+        </strong>{" "}
+        {costs
+          ? `Heating or cooling at these temperatures costs about ${weather.impactPct}% more energy than a mild day, roughly ${weather.impactKm} km of range. The plan already includes it.`
+          : helps
+            ? `These temperatures are kinder than a mild day: about ${-weather.impactPct}% less energy.`
+            : "That is close to ideal: temperature makes almost no difference to range on this trip."}{" "}
+        <span className="muted">
+          {weather.source === "forecast" ? "From the forecast." : "Based on the same dates last year, as the trip is beyond the forecast."}
+        </span>
+      </p>
+    </section>
+  );
+}
+
+function Driving({ advice }: { advice: Advice }) {
+  const longest = Math.max(...advice.speedTable.map((r) => r.rangeKm));
+  return (
+    <>
+      <h2 className="section-title" style={{ marginTop: 4 }}>Stretch by stretch</h2>
+      {advice.legs.map((leg) => (
+        <article key={leg.eventIndex} className={`leg-card is-${leg.pace}`}>
+          <span className="stop-n">
+            {PACE_LABEL[leg.pace]}, km {Math.round(leg.fromKm)} to {Math.round(leg.toKm)}
+          </span>
+          <h3>
+            {leg.from} to {leg.to}
+          </h3>
+          <p className="small muted">
+            {when(leg.startAt)} to {when(leg.endAt, leg.startAt.slice(0, 10) !== leg.endAt.slice(0, 10))}
+          </p>
+          <p style={{ marginTop: 6 }}>{leg.headline}</p>
+          <ul>
+            {leg.notes.map((n) => (
+              <li key={n}>{n}</li>
+            ))}
+          </ul>
+        </article>
+      ))}
+
+      <h2 className="section-title">What speed costs today</h2>
+      <div className="panel">
+        <div className="speeds" aria-label="Full-charge range by steady speed">
+          {advice.speedTable.map((r) => (
+            <div key={r.kmh}>
+              <span>{r.kmh} km/h</span>
+              <i style={{ width: `${(r.rangeKm / longest) * 100}%` }} />
+              <span>{r.rangeKm} km</span>
+            </div>
+          ))}
+        </div>
+        <p className="hint" style={{ marginTop: 8 }}>
+          Full-charge range at a steady speed with this trip&apos;s load and temperature.
+        </p>
+      </div>
+
+      <h2 className="section-title">Getting the most from the battery</h2>
+      <ul className="panel tips">
+        {advice.technique.map((t) => (
+          <li key={t}>{t}</li>
+        ))}
+      </ul>
+
+      <h2 className="section-title">Road and traffic</h2>
+      <ul className="panel tips">
+        {advice.traffic.map((t) => (
+          <li key={t}>{t}</li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
 /** One planned trip: map, headline numbers, charging stops and the full timeline. */
-export function TripView({ trip, onBack }: { trip: PlannedTrip; onBack: () => void }) {
+export function TripView({
+  trip,
+  onBack,
+  onReturn,
+}: {
+  trip: PlannedTrip;
+  onBack: () => void;
+  onReturn: () => void;
+}) {
   const { result, request } = trip;
   const [picked, setPicked] = useState(0);
-  const [tab, setTab] = useState<"stops" | "timeline">("stops");
+  const [tab, setTab] = useState<"stops" | "timeline" | "driving">("stops");
   const option: RoutePlan | undefined = result.options[Math.min(picked, result.options.length - 1)];
 
   const stops = useMemo<MapStop[]>(() => {
@@ -284,8 +390,13 @@ export function TripView({ trip, onBack }: { trip: PlannedTrip; onBack: () => vo
   return (
     <>
       <TripBar trip={trip} onBack={onBack} />
-      {plan.feasible ? <RouteMap line={option.line} stops={stops} /> : null}
-
+      <div className="trip">
+        {plan.feasible ? (
+          <aside className="trip-map">
+            <RouteMap line={option.line} stops={stops} />
+          </aside>
+        ) : null}
+        <section className="trip-detail">
       {result.options.length > 1 ? (
         <div className="options" role="group" aria-label="Route options">
           {result.options.map((o, i) => (
@@ -347,6 +458,12 @@ export function TripView({ trip, onBack }: { trip: PlannedTrip; onBack: () => vo
               </div>
             </div>
 
+            {option.weather ? <Weather weather={option.weather} /> : null}
+
+            <button type="button" className="btn-quiet is-wide" style={{ marginTop: 10 }} onClick={onReturn}>
+              <ReturnIcon /> Plan the return journey
+            </button>
+
             {plan.relaxed.length > 0 ? (
               <p className="notice">
                 <strong>Your limits did not allow a plan, so these were loosened:</strong> {plan.relaxed.join("; ")}.
@@ -360,11 +477,16 @@ export function TripView({ trip, onBack }: { trip: PlannedTrip; onBack: () => vo
 
             <div className="segments" role="group" aria-label="View" style={{ margin: "16px 0 12px" }}>
               <button type="button" aria-pressed={tab === "stops"} onClick={() => setTab("stops")}>
-                Charging stops
+                Stops
               </button>
               <button type="button" aria-pressed={tab === "timeline"} onClick={() => setTab("timeline")}>
                 Hour by hour
               </button>
+              {option.advice ? (
+                <button type="button" aria-pressed={tab === "driving"} onClick={() => setTab("driving")}>
+                  Driving
+                </button>
+              ) : null}
             </div>
 
             {tab === "stops" ? (
@@ -378,6 +500,8 @@ export function TripView({ trip, onBack }: { trip: PlannedTrip; onBack: () => vo
                   <StopCard key={e.placed.charger.id + i} e={e} n={i + 1} of={charges.length} settings={result.settings} />
                 ))
               )
+            ) : tab === "driving" && option.advice ? (
+              <Driving advice={option.advice} />
             ) : (
               <Timeline option={option} />
             )}
@@ -392,7 +516,10 @@ export function TripView({ trip, onBack }: { trip: PlannedTrip; onBack: () => vo
                 <li key={line}>{line}</li>
               ))}
               <li>
-                {result.settings.ambientC} °C ({result.temperatureSource === "forecast" ? "from the forecast" : "as entered"}), {result.settings.traffic} traffic, {option.climbM} m of climbing
+                {option.weather
+                  ? `Weather looked up along the route (${option.weather.source === "forecast" ? "forecast" : "same dates last year"}): ${option.weather.minC} to ${option.weather.maxC} °C`
+                  : `${result.settings.ambientC} °C throughout, as entered`}
+                , {result.settings.traffic} traffic, {option.climbM} m of climbing
               </li>
               <li>
                 Full-charge range in these conditions: about {Math.round(s.rangeKm)} km ({Math.round(s.avgWhPerKm)} Wh per km)
@@ -413,6 +540,8 @@ export function TripView({ trip, onBack }: { trip: PlannedTrip; onBack: () => vo
             </p>
           </div>
         </details>
+      </div>
+        </section>
       </div>
     </>
   );
