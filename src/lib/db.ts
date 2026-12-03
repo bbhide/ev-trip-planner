@@ -5,15 +5,12 @@ import path from "node:path";
 const DB_PATH = process.env.DATABASE_PATH ?? path.join(process.cwd(), "data", "app.db");
 
 // Reuse one connection across hot reloads in development.
-const holder = globalThis as unknown as { __evDb?: Database.Database };
+const holder = globalThis as unknown as { __evDb?: Database.Database; __evSchema?: string };
 
-export function db(): Database.Database {
-  if (!holder.__evDb) {
-    fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
-    const conn = new Database(DB_PATH);
-    conn.pragma("journal_mode = WAL");
-    conn.pragma("foreign_keys = ON");
-    conn.exec(`
+/** Bump when the steps in db() change without the schema text changing. */
+const SETUP_VERSION = 2;
+
+const SCHEMA = `
       CREATE TABLE IF NOT EXISTS users (
         id INTEGER PRIMARY KEY,
         email TEXT NOT NULL UNIQUE,
@@ -40,13 +37,45 @@ export function db(): Database.Database {
         user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
         json TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS trips (
+        id INTEGER PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        request_json TEXT NOT NULL,
+        result_json TEXT NOT NULL,
+        summary_json TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
       CREATE TABLE IF NOT EXISTS cache (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL,
         expires_at INTEGER NOT NULL
       );
-    `);
+`;
+
+export function db(): Database.Database {
+  if (!holder.__evDb) {
+    fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
+    const conn = new Database(DB_PATH);
+    conn.pragma("journal_mode = WAL");
+    conn.pragma("foreign_keys = ON");
     holder.__evDb = conn;
+  }
+  // Set up the tables whenever the setup code differs from what this
+  // process last ran, so changes made during development apply without a
+  // restart.
+  const setup = `${SETUP_VERSION}:${SCHEMA}`;
+  if (holder.__evSchema !== setup) {
+    const conn = holder.__evDb;
+    conn.exec(SCHEMA);
+    // An early build created "trips" without the stored result. That table
+    // was never written to, so rebuild it in the current shape.
+    const columns = conn.prepare("PRAGMA table_info(trips)").all() as { name: string }[];
+    if (!columns.some((c) => c.name === "result_json")) {
+      conn.exec("DROP TABLE trips");
+      conn.exec(SCHEMA);
+    }
+    holder.__evSchema = setup;
   }
   return holder.__evDb;
 }

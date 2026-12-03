@@ -10,7 +10,7 @@ export function AuthForm({ mode }: { mode: "signin" | "signup" }) {
     {},
   );
   return (
-    <form action={action} className="panel">
+    <form action={action}>
       {state.error ? (
         <p className="error" role="alert">
           {state.error}
@@ -24,7 +24,7 @@ export function AuthForm({ mode }: { mode: "signin" | "signup" }) {
       ) : null}
       <div className="field">
         <label htmlFor="email">Email</label>
-        <input id="email" name="email" type="email" autoComplete="email" required />
+        <input id="email" name="email" type="email" autoComplete="email" inputMode="email" required />
       </div>
       <div className="field">
         <label htmlFor="password">
@@ -39,10 +39,10 @@ export function AuthForm({ mode }: { mode: "signin" | "signup" }) {
           required
         />
       </div>
-      <button className="btn" type="submit" disabled={pending}>
+      <button className="btn is-wide" type="submit" disabled={pending}>
         {mode === "signup" ? "Create account" : "Sign in"}
       </button>
-      <p className="small muted" style={{ marginTop: "0.9rem" }}>
+      <p className="small muted" style={{ marginTop: 16, textAlign: "center" }}>
         {mode === "signup" ? (
           <>
             Already have an account? <Link href="/login">Sign in</Link>

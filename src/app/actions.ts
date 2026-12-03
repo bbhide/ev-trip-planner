@@ -4,7 +4,9 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { currentUser, endSession, hashPassword, startSession, verifyPassword } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { addCar, removeCar, setDefaultCar } from "@/lib/garage";
+import { addCar, removeCar, saveBrief, setDefaultCar } from "@/lib/garage";
+import { normaliseBrief, type TripBrief } from "@/lib/planner/brief";
+import { deleteTrip } from "@/lib/trips";
 import { getVehicle } from "@/lib/vehicles/catalog";
 
 export interface FormState {
@@ -77,4 +79,18 @@ export async function removeCarAction(form: FormData): Promise<void> {
   if (!user) redirect("/login");
   removeCar(user.id, Number(form.get("id")));
   revalidatePath("/garage");
+}
+
+/** Saves the brief used as the starting point for every new trip. */
+export async function saveBriefAction(brief: TripBrief): Promise<void> {
+  const user = await currentUser();
+  if (!user) redirect("/login");
+  saveBrief(user.id, normaliseBrief(brief));
+}
+
+export async function deleteTripAction(form: FormData): Promise<void> {
+  const user = await currentUser();
+  if (!user) redirect("/login");
+  deleteTrip(user.id, Number(form.get("id")));
+  revalidatePath("/trips");
 }

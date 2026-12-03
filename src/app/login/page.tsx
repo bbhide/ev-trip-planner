@@ -6,8 +6,11 @@ export default async function LoginPage() {
   if (await currentUser()) redirect("/");
   return (
     <div className="auth">
-      <h1>Sign in to plan your drive</h1>
-      <p className="muted">Your car and travel preferences are kept with your account.</p>
+      <header className="hero">
+        <p className="hello">Charge Yatra</p>
+        <h1>Sign in to plan your drive</h1>
+        <p>Your car, your usual trip brief and your saved trips are kept with your account.</p>
+      </header>
       <AuthForm mode="signin" />
     </div>
   );

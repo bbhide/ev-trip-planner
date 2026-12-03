@@ -1,6 +1,7 @@
 import { db } from "./db";
 import { calibrationFromObservedRange } from "./planner/energy";
-import type { TripSettings, Vehicle } from "./planner/types";
+import { DEFAULT_BRIEF, normaliseBrief, type TripBrief } from "./planner/brief";
+import type { Vehicle } from "./planner/types";
 import { getVehicle } from "./vehicles/catalog";
 
 export interface GarageCar {
@@ -86,16 +87,21 @@ export function removeCar(userId: number, id: number): void {
   }
 }
 
-/** The trip preferences a user last planned with. */
-export function loadPrefs(userId: number): Partial<TripSettings> {
+/** The brief a user last planned with, reused as their starting point. */
+export function loadBrief(userId: number): TripBrief {
   const row = db().prepare("SELECT json FROM prefs WHERE user_id = ?").get(userId) as
     | { json: string }
     | undefined;
-  return row ? (JSON.parse(row.json) as Partial<TripSettings>) : {};
+  if (!row) return DEFAULT_BRIEF;
+  try {
+    return normaliseBrief((JSON.parse(row.json) as { brief?: unknown }).brief);
+  } catch {
+    return DEFAULT_BRIEF;
+  }
 }
 
-export function savePrefs(userId: number, prefs: Partial<TripSettings>): void {
+export function saveBrief(userId: number, brief: TripBrief): void {
   db()
     .prepare("INSERT OR REPLACE INTO prefs (user_id, json) VALUES (?, ?)")
-    .run(userId, JSON.stringify(prefs));
+    .run(userId, JSON.stringify({ brief }));
 }

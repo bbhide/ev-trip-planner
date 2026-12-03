@@ -1,7 +1,6 @@
-import Link from "next/link";
 import { redirect } from "next/navigation";
 import { removeCarAction, setDefaultCarAction } from "../actions";
-import { AddCarForm } from "@/components/add-car-form";
+import { AddCar } from "@/components/add-car";
 import { currentUser } from "@/lib/auth";
 import { listGarage } from "@/lib/garage";
 import { consumptionWhPerKm } from "@/lib/planner/energy";
@@ -15,72 +14,61 @@ export default async function GaragePage() {
   const cars = listGarage(user.id);
   return (
     <>
-      <h1>Garage</h1>
-      <p className="muted" style={{ maxWidth: "68ch" }}>
-        Plans start from your default car. Range below is on a full charge at a steady speed, two
-        people on board, air conditioning on, 30 °C.
-      </p>
-      <div className="garage-grid">
-        <section>
-          {cars.length === 0 ? (
-            <div className="empty">
-              <h2>No car yet</h2>
-              <p className="muted">Add the car you drive to start planning trips.</p>
-            </div>
-          ) : null}
-          {cars.map((car) => (
+      <header className="screen-head">
+        <h1>Garage</h1>
+        <p className="muted">
+          {cars.length
+            ? "Plans start from your default car. Range is on a full charge, two on board, 30 °C."
+            : "Add the car you drive. Every plan starts from its real range."}
+        </p>
+      </header>
+      <div className="screen">
+        {cars.map((car) => {
+          const ranges = SPEEDS.map((speed) => {
+            const wh = consumptionWhPerKm(car.vehicle, {
+              speedKmh: speed,
+              payloadKg: 140,
+              ambientC: 30,
+              acOn: true,
+              calibration: car.calibration,
+            });
+            return Math.round((car.vehicle.usableKwh * 1000) / wh);
+          });
+          const longest = Math.max(...ranges);
+          return (
             <article key={car.id} className={`car ${car.isDefault ? "is-default" : ""}`}>
-              <div>
-                <h2>
-                  {car.nickname ? `${car.nickname}: ` : ""}
-                  {vehicleName(car.vehicle)}
-                </h2>
-                <p className="small muted">
-                  {car.vehicle.batteryKwh} kWh battery, up to {car.vehicle.dcMaxKw} kW DC charging,{" "}
-                  {car.vehicle.connector} plug. Claimed {car.vehicle.claimedRangeKm} km; real world{" "}
-                  {car.vehicle.realWorldRangeKm.min} to {car.vehicle.realWorldRangeKm.max} km.
-                </p>
-                <table className="speed-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">Steady speed</th>
-                      {SPEEDS.map((s) => (
-                        <th key={s} scope="col">
-                          {s} km/h
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr>
-                      <th scope="row">Range</th>
-                      {SPEEDS.map((s) => {
-                        const wh = consumptionWhPerKm(car.vehicle, {
-                          speedKmh: s,
-                          payloadKg: 140,
-                          ambientC: 30,
-                          acOn: true,
-                          calibration: car.calibration,
-                        });
-                        return <td key={s}>{Math.round((car.vehicle.usableKwh * 1000) / wh)} km</td>;
-                      })}
-                    </tr>
-                  </tbody>
-                </table>
-                <p className="small" style={{ marginTop: "0.4rem" }}>
-                  {car.observedRangeKm
-                    ? `Tuned to your ${car.observedRangeKm} km at ${car.observedSpeedKmh ?? 90} km/h.`
-                    : "Based on published tests. Add your own range to tune it."}
-                </p>
-                <ul className="sources">
+              <h2>
+                {car.nickname ? `${car.nickname}: ` : ""}
+                {vehicleName(car.vehicle)}
+              </h2>
+              <p>
+                {car.vehicle.batteryKwh} kWh, up to {car.vehicle.dcMaxKw} kW DC, {car.vehicle.connector}.{" "}
+                {car.observedRangeKm
+                  ? `Tuned to your ${car.observedRangeKm} km at ${car.observedSpeedKmh ?? 90} km/h.`
+                  : "Based on published tests."}
+              </p>
+              <div className="reach" aria-label="Range by steady speed">
+                {SPEEDS.map((speed, i) => (
+                  <div key={speed}>
+                    <span>{speed} km/h</span>
+                    <i style={{ width: `${(ranges[i] / longest) * 100}%` }} />
+                    <span>{ranges[i]} km</span>
+                  </div>
+                ))}
+              </div>
+              <details>
+                <summary>Where these numbers come from</summary>
+                <ul>
                   {car.vehicle.sources.map((s) => (
                     <li key={s}>{s}</li>
                   ))}
                 </ul>
-              </div>
+              </details>
               <div className="car-actions">
                 {car.isDefault ? (
-                  <span className="tag good">Default</span>
+                  <span className="tag is-stone" style={{ color: "var(--asphalt)", alignSelf: "center" }}>
+                    Default car
+                  </span>
                 ) : (
                   <form action={setDefaultCarAction}>
                     <input type="hidden" name="id" value={car.id} />
@@ -97,16 +85,10 @@ export default async function GaragePage() {
                 </form>
               </div>
             </article>
-          ))}
-          {cars.length > 0 ? (
-            <p>
-              <Link href="/" className="btn" style={{ display: "inline-block", textDecoration: "none" }}>
-                Plan a trip
-              </Link>
-            </p>
-          ) : null}
-        </section>
-        <AddCarForm
+          );
+        })}
+        <AddCar
+          openAtStart={cars.length === 0}
           options={VEHICLES.map((v) => ({
             id: v.id,
             name: vehicleName(v),

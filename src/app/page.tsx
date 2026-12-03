@@ -1,23 +1,35 @@
 import { redirect } from "next/navigation";
-import { Planner } from "@/components/planner";
+import { PlanScreen } from "@/components/plan-screen";
+import { assistantConfigured } from "@/lib/assistant";
 import { currentUser } from "@/lib/auth";
-import { listGarage, loadPrefs } from "@/lib/garage";
-import { DEFAULT_SETTINGS } from "@/lib/planner/defaults";
+import { listGarage, loadBrief } from "@/lib/garage";
+import { getTrip, listTrips } from "@/lib/trips";
 import { vehicleName } from "@/lib/vehicles/catalog";
 
-export default async function Home() {
+export default async function Home({ searchParams }: PageProps<"/">) {
   const user = await currentUser();
   if (!user) redirect("/login");
   const cars = listGarage(user.id);
   if (cars.length === 0) redirect("/garage");
+  const tripId = Number((await searchParams).trip);
+  const trip = tripId ? getTrip(user.id, tripId) : null;
   return (
-    <Planner
+    <PlanScreen
+      // A different saved trip is a different screen: start its state afresh.
+      key={trip?.id ?? "new"}
+      userName={user.name}
       cars={cars.map((c) => ({
         id: c.id,
         name: `${c.nickname ? `${c.nickname}: ` : ""}${vehicleName(c.vehicle)}`,
+        range: c.observedRangeKm
+          ? `Tuned to your ${c.observedRangeKm} km`
+          : `${c.vehicle.realWorldRangeKm.min} to ${c.vehicle.realWorldRangeKm.max} km real-world range`,
         isDefault: c.isDefault,
       }))}
-      defaults={{ ...DEFAULT_SETTINGS, ...loadPrefs(user.id) }}
+      initialBrief={loadBrief(user.id)}
+      recent={trip ? [] : listTrips(user.id).slice(0, 3)}
+      initialTrip={trip}
+      assistantAvailable={assistantConfigured()}
     />
   );
 }

@@ -1,7 +1,6 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Overpass } from "next/font/google";
-import Link from "next/link";
-import { signOut } from "./actions";
+import { TabBar } from "@/components/tab-bar";
 import { currentUser } from "@/lib/auth";
 import "./globals.css";
 
@@ -11,6 +10,14 @@ const overpass = Overpass({ variable: "--font-overpass", subsets: ["latin"] });
 export const metadata: Metadata = {
   title: "Charge Yatra",
   description: "Plan long EV drives in India around chargers you can count on.",
+  appleWebApp: { capable: true, title: "Charge Yatra", statusBarStyle: "default" },
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: "#0c5a3c",
 };
 
 export default async function RootLayout({ children }: LayoutProps<"/">) {
@@ -18,24 +25,10 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" className={overpass.variable}>
       <body>
-        <header className="topbar">
-          <Link href="/" className="brand">
-            <span className="brand-stone" aria-hidden="true" />
-            Charge Yatra
-          </Link>
-          {user ? (
-            <nav className="topnav">
-              <Link href="/">Plan a trip</Link>
-              <Link href="/garage">Garage</Link>
-              <form action={signOut}>
-                <button type="submit" className="linkish">
-                  Sign out {user.name.split(" ")[0]}
-                </button>
-              </form>
-            </nav>
-          ) : null}
-        </header>
-        <main>{children}</main>
+        <div className={`app ${user ? "has-tabs" : ""}`}>
+          {children}
+          {user ? <TabBar /> : null}
+        </div>
       </body>
     </html>
   );
