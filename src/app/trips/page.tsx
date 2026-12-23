@@ -3,12 +3,16 @@ import { redirect } from "next/navigation";
 import { deleteTripAction } from "../actions";
 import { currentUser } from "@/lib/auth";
 import { span, when } from "@/lib/format";
+import { tripShareSummaries } from "@/lib/sharing";
 import { listTrips } from "@/lib/trips";
+
+const STATUS = { private: "Only me", link: "Anyone with the link", public: "Listed in Explore" };
 
 export default async function TripsPage() {
   const user = await currentUser();
   if (!user) redirect("/login");
   const trips = listTrips(user.id);
+  const shares = tripShareSummaries(user.id);
   return (
     <>
       <header className="screen-head is-wide">
@@ -28,7 +32,16 @@ export default async function TripsPage() {
           </div>
         ) : null}
         <div className="cards">
-        {trips.map((t) => (
+        {trips.map((t) => {
+          const share = shares[t.id];
+          const count = share?.commentCount ?? 0;
+          const status = (
+            <>
+              <span className="tag">{STATUS[share?.visibility ?? "private"]}</span>
+              {count > 0 ? <span className="tag is-stone">{count} {count === 1 ? "suggestion" : "suggestions"}</span> : null}
+            </>
+          );
+          return (
           <div key={t.id} className={`tripcard ${t.feasible ? "" : "is-stuck"}`}>
             <Link href={`/?trip=${t.id}`} style={{ color: "inherit", textDecoration: "none", display: "block" }}>
               <strong>{t.title}</strong>
@@ -40,6 +53,13 @@ export default async function TripsPage() {
                   : "No workable chain of chargers was found"}
               </span>
             </Link>
+            {share?.token && share.visibility !== "private" ? (
+              <Link href={`/t/${share.token}`} className="tags sharelink">
+                {status}
+              </Link>
+            ) : (
+              <div className="tags">{status}</div>
+            )}
             <form action={deleteTripAction} style={{ marginTop: 10 }}>
               <input type="hidden" name="id" value={t.id} />
               <button type="submit" className="btn-quiet">
@@ -47,7 +67,8 @@ export default async function TripsPage() {
               </button>
             </form>
           </div>
-        ))}
+          );
+        })}
         </div>
       </div>
     </>

@@ -51,6 +51,7 @@ function dedupe(chargers: Charger[]): Charger[] {
             duplicate = true;
             if (!o.connectors.length && c.connectors.length) o.connectors = c.connectors;
             if (!o.operator && c.operator) o.operator = c.operator;
+            if (!o.reviews?.length && c.reviews?.length) o.reviews = c.reviews;
             break;
           }
         }
@@ -78,7 +79,7 @@ export async function fetchChargers(route: LatLng[]): Promise<ChargerSources> {
       "google",
       googleKey
         ? () => cached(`google:${routeKey}`, DAY, () => fetchGoogleChargers(route, googleKey))
-        : "Set GOOGLE_MAPS_API_KEY for ratings, dated reviews and plug counts",
+        : "Set GOOGLE_MAPS_API_KEY for chargers on any route, with ratings and opening hours",
     ],
     ["import", async () => importedChargers(route)],
     [

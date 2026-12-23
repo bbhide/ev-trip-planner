@@ -38,7 +38,8 @@ function describe(steps: { distance: number; ref?: string; name?: string }[]): s
 /**
  * Driving routes between the points, fastest first, with alternatives when
  * the router offers them. Each route carries a per-segment speed, smoothed
- * over about a kilometre so it reflects the class of road.
+ * over about a kilometre so it reflects the class of road, and how far along
+ * it each of the points in between lies.
  */
 export async function fetchRoutes(points: LatLng[]): Promise<RouteData[]> {
   const coords = points.map((p) => `${p.lng},${p.lat}`).join(";");
@@ -78,8 +79,18 @@ export async function fetchRoutes(points: LatLng[]): Promise<RouteData[]> {
       const avg = (r.distance / r.duration) * 3.6;
       segSpeedKmh.fill(avg);
     }
-    let km = 0;
-    for (let i = 1; i < path.length; i++) km += haversineKm(path[i - 1], path[i]);
+    const kmAt = [0];
+    for (let i = 1; i < path.length; i++) kmAt.push(kmAt[i - 1] + haversineKm(path[i - 1], path[i]));
+    const km = kmAt[kmAt.length - 1];
+    // Each leg ends at a via point. Counting segments finds that point exactly,
+    // in the same kilometres the planner measures along the path.
+    let segments = 0;
+    let metres = 0;
+    const viaKm = r.legs.slice(0, -1).map((l) => {
+      segments += l.annotation.distance.length;
+      metres += l.annotation.distance.reduce((a, b) => a + b, 0);
+      return dist.length === path.length - 1 ? kmAt[segments] : (metres / Math.max(1, r.distance)) * km;
+    });
     return {
       id: `r${n}`,
       label: describe(steps),
@@ -87,6 +98,7 @@ export async function fetchRoutes(points: LatLng[]): Promise<RouteData[]> {
       routerMinutes: r.duration / 60,
       path,
       segSpeedKmh,
+      viaKm,
     };
   });
 }

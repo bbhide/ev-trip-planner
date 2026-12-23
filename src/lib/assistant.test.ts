@@ -47,6 +47,7 @@ const car: GarageCar = {
   isDefault: true,
   vehicle: getVehicle("mahindra-xev9s-79")!,
   calibration: 1,
+  hasPhoto: false,
 };
 
 const emptyResult: PlanResponse = { options: [], settings: DEFAULT_SETTINGS, temperatureSource: "manual" };
@@ -60,7 +61,7 @@ function harness(script: Parameters<typeof scriptedClient>[0]) {
     searchPlaces: async (q) => [{ label: `${q} (found)`, lat: 27.36, lng: 75.4 }],
     runTrip: async (request) => {
       planned.push(request);
-      return { id: 7, title: "A to B", request, result: emptyResult, because: [], createdAt: "" } as PlannedTrip;
+      return { id: 7, title: "A to B", request, result: emptyResult, because: [], shareToken: "t", createdAt: "" } as PlannedTrip;
     },
   };
   const input: AssistantInput = {
@@ -143,6 +144,28 @@ describe("assistant loop", () => {
     const [result] = toolResults(h.requests[1]);
     expect(result.is_error).toBe(true);
     expect(result.content).toMatch(/find_place/);
+  });
+
+  it("passes on where the traveller can charge and stay", async () => {
+    const place = { label: "X", lat: 19.2, lng: 72.8 };
+    const plan = (id: string, via: object[], extra = {}) => ({
+      stop_reason: "tool_use",
+      content: [
+        { type: "tool_use" as const, id, name: "plan_trip", input: { origin: place, destination: place, depart_at: "2026-12-05T06:00", via, ...extra } },
+      ],
+    });
+    const h = harness([
+      plan("t1", [{ ...place, charger_kw: 40 }]),
+      plan("t2", [{ ...place, charger_kw: 7.2, stay_minutes: 90 }, { ...place, overnight: true }], { destination_has_charger_kw: 3 }),
+      { stop_reason: "end_turn", content: [{ type: "text", text: "Done." }] },
+    ]);
+    h.input.savedPlaces = [{ ...place, name: "Home", chargerKw: 3 }];
+    await h.run();
+    expect(toolResults(h.requests[1])[0]).toMatchObject({ is_error: true, content: expect.stringMatching(/1 to 22/) });
+    expect(h.planned).toHaveLength(1);
+    expect(h.planned[0].via).toEqual([{ ...place, charger: { kw: 7.2 }, stayMin: 90 }, { ...place, overnight: true }]);
+    expect(h.planned[0].destination.charger).toEqual({ kw: 3 });
+    expect(JSON.stringify(h.requests[0].messages)).toContain('\\"charger_kw\\":3');
   });
 
   it("stops on a refusal without running tools", async () => {

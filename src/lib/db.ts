@@ -2,13 +2,13 @@ import Database from "better-sqlite3";
 import fs from "node:fs";
 import path from "node:path";
 
-const DB_PATH = process.env.DATABASE_PATH ?? path.join(process.cwd(), "data", "app.db");
+export const DB_PATH = process.env.DATABASE_PATH ?? path.join(process.cwd(), "data", "app.db");
 
 // Reuse one connection across hot reloads in development.
 const holder = globalThis as unknown as { __evDb?: Database.Database; __evSchema?: string };
 
 /** Bump when the steps in db() change without the schema text changing. */
-const SETUP_VERSION = 2;
+const SETUP_VERSION = 5;
 
 const SCHEMA = `
       CREATE TABLE IF NOT EXISTS users (
@@ -16,7 +16,8 @@ const SCHEMA = `
         email TEXT NOT NULL UNIQUE,
         name TEXT NOT NULL,
         password_hash TEXT NOT NULL,
-        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        phone TEXT
       );
       CREATE TABLE IF NOT EXISTS sessions (
         token_hash TEXT PRIMARY KEY,
@@ -44,8 +45,30 @@ const SCHEMA = `
         request_json TEXT NOT NULL,
         result_json TEXT NOT NULL,
         summary_json TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        share_token TEXT,
+        visibility TEXT NOT NULL DEFAULT 'private',
+        hide_ends INTEGER NOT NULL DEFAULT 1,
+        shared_at TEXT
+      );
+      CREATE TABLE IF NOT EXISTS trip_ratings (
+        trip_id INTEGER NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        stars INTEGER NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        PRIMARY KEY (trip_id, user_id)
+      );
+      CREATE TABLE IF NOT EXISTS trip_comments (
+        id INTEGER PRIMARY KEY,
+        trip_id INTEGER NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL,
+        body TEXT NOT NULL,
+        stop_label TEXT,
         created_at TEXT NOT NULL DEFAULT (datetime('now'))
       );
+      CREATE INDEX IF NOT EXISTS trip_comments_trip ON trip_comments(trip_id);
+      CREATE INDEX IF NOT EXISTS trip_comments_user ON trip_comments(user_id, created_at);
       CREATE TABLE IF NOT EXISTS saved_places (
         id INTEGER PRIMARY KEY,
         user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -53,6 +76,7 @@ const SCHEMA = `
         label TEXT NOT NULL,
         lat REAL NOT NULL,
         lng REAL NOT NULL,
+        charger_kw REAL,
         created_at TEXT NOT NULL DEFAULT (datetime('now'))
       );
       CREATE TABLE IF NOT EXISTS cache (
@@ -61,6 +85,13 @@ const SCHEMA = `
         expires_at INTEGER NOT NULL
       );
 `;
+
+const SHARING_COLUMNS = [
+  ["share_token", "TEXT"],
+  ["visibility", "TEXT NOT NULL DEFAULT 'private'"],
+  ["hide_ends", "INTEGER NOT NULL DEFAULT 1"],
+  ["shared_at", "TEXT"],
+];
 
 export function db(): Database.Database {
   if (!holder.__evDb) {
@@ -84,6 +115,21 @@ export function db(): Database.Database {
       conn.exec("DROP TABLE trips");
       conn.exec(SCHEMA);
     }
+    // Databases made before sharing existed have a "trips" table without
+    // these columns, and CREATE TABLE IF NOT EXISTS leaves it as it is.
+    const present = new Set((conn.prepare("PRAGMA table_info(trips)").all() as { name: string }[]).map((c) => c.name));
+    for (const [name, type] of SHARING_COLUMNS) {
+      if (!present.has(name)) conn.exec(`ALTER TABLE trips ADD COLUMN ${name} ${type}`);
+    }
+    // Likewise for places saved before they could have a charger.
+    const placeColumns = conn.prepare("PRAGMA table_info(saved_places)").all() as { name: string }[];
+    if (!placeColumns.some((c) => c.name === "charger_kw"))
+      conn.exec("ALTER TABLE saved_places ADD COLUMN charger_kw REAL");
+    // And for accounts made before sign-up asked for a phone number.
+    const userColumns = conn.prepare("PRAGMA table_info(users)").all() as { name: string }[];
+    if (!userColumns.some((c) => c.name === "phone")) conn.exec("ALTER TABLE users ADD COLUMN phone TEXT");
+    // Not in SCHEMA because that runs before the column is sure to exist.
+    conn.exec("CREATE UNIQUE INDEX IF NOT EXISTS trips_share_token ON trips(share_token)");
     holder.__evSchema = setup;
   }
   return holder.__evDb;

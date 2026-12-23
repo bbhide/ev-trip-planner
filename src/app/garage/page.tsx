@@ -1,7 +1,9 @@
 import { redirect } from "next/navigation";
 import { removeCarAction, setDefaultCarAction } from "../actions";
 import { AddCar } from "@/components/add-car";
+import { CarPhoto } from "@/components/car-photo";
 import { currentUser } from "@/lib/auth";
+import { findCarPhoto } from "@/lib/car-photos";
 import { listGarage } from "@/lib/garage";
 import { consumptionWhPerKm } from "@/lib/planner/energy";
 import { VEHICLES, vehicleName } from "@/lib/vehicles/catalog";
@@ -38,6 +40,12 @@ export default async function GaragePage() {
           const longest = Math.max(...ranges);
           return (
             <article key={car.id} className={`car ${car.isDefault ? "is-default" : ""}`}>
+              <CarPhoto
+                garageId={car.id}
+                name={vehicleName(car.vehicle)}
+                version={car.hasPhoto ? (findCarPhoto(car.id)?.version ?? null) : null}
+                official={car.vehicle.image}
+              />
               <h2>
                 {car.nickname ? `${car.nickname}: ` : ""}
                 {vehicleName(car.vehicle)}

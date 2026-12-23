@@ -8,11 +8,14 @@ import { ClockIcon, CloseIcon, PlusIcon, SparkIcon, SwapIcon } from "./icons";
 import { PlaceSheet } from "./place-sheet";
 import { ReturnSheet } from "./return-sheet";
 import { RouteMap, type MapStop } from "./route-map";
+import { ChargerFields } from "./charger-fields";
+import { CopyLinkButton, ShareSheet } from "./share-sheet";
 import { TripView } from "./trip-view";
 import { localStamp, span, when } from "@/lib/format";
 import type { TripBrief } from "@/lib/planner/brief";
 import type { TripSettings } from "@/lib/planner/types";
 import type { SavedPlace } from "@/lib/places";
+import type { ShareState } from "@/lib/sharing";
 import type { Place, PlannedTrip, TripCard, TripRequest } from "@/lib/trips";
 
 type Picking = null | "from" | "to" | { via: number };
@@ -26,6 +29,26 @@ function defaultDeparture(): string {
 const short = (label: string) => label.split(",")[0];
 const NO_LINE: [number, number][] = [];
 
+const STAYS = [
+  { value: "", label: "Just passing through" },
+  { value: "30", label: "30 minutes" },
+  { value: "60", label: "1 hour" },
+  { value: "120", label: "2 hours" },
+  { value: "240", label: "4 hours" },
+  { value: "overnight", label: "Overnight" },
+];
+
+const stayValue = (p: Place) => (p.overnight ? "overnight" : String(p.stayMin ?? ""));
+
+function withStay({ lat, lng, label, charger }: Place, value: string): Place {
+  const place: Place = { lat, lng, label, charger };
+  if (value === "overnight") place.overnight = true;
+  else if (value) place.stayMin = Number(value);
+  return place;
+}
+
+const withCharger = (place: Place, kw: number | null): Place => ({ ...place, charger: kw ? { kw } : undefined });
+
 /**
  * The Plan tab. The traveller either fills in the board and brief and taps
  * Plan, or describes the trip to the assistant; both paths use the same
@@ -37,6 +60,7 @@ export function PlanScreen({
   initialBrief,
   recent,
   initialTrip,
+  initialShare,
   assistantAvailable,
   savedPlaces,
 }: {
@@ -45,13 +69,18 @@ export function PlanScreen({
   initialBrief: TripBrief;
   recent: TripCard[];
   initialTrip: PlannedTrip | null;
+  /** Sharing settings of the saved trip being opened. */
+  initialShare: ShareState | null;
   assistantAvailable: boolean;
   savedPlaces: SavedPlace[];
 }) {
   // A new trip starts from Home when one is saved.
   const home = savedPlaces.find((p) => p.name.toLowerCase() === "home");
   const [origin, setOrigin] = useState<Place | null>(
-    initialTrip?.request.origin ?? (home ? { label: home.name, lat: home.lat, lng: home.lng } : null),
+    initialTrip?.request.origin ??
+      (home
+        ? withCharger({ label: home.name, lat: home.lat, lng: home.lng }, home.chargerKw)
+        : null),
   );
   const [destination, setDestination] = useState<Place | null>(initialTrip?.request.destination ?? null);
   const [via, setVia] = useState<(Place | null)[]>(initialTrip?.request.via ?? []);
@@ -69,6 +98,12 @@ export function PlanScreen({
   const [asking, setAsking] = useState(false);
   const [returning, setReturning] = useState(false);
   const [chat, setChat] = useState<ChatItem[]>([]);
+  const [sharing, setSharing] = useState(false);
+  const closeSharing = useCallback(() => setSharing(false), []);
+  // By trip id: a plan made or returned to in this session has its own settings.
+  const [shares, setShares] = useState<Record<number, ShareState>>(() =>
+    initialTrip && initialShare ? { [initialTrip.id]: initialShare } : {},
+  );
 
   // The places chosen so far, for the map beside the form on wide screens.
   const pins = useMemo<MapStop[]>(() => {
@@ -128,6 +163,10 @@ export function PlanScreen({
     });
   }
 
+  /** The charger saved for a place, to start the switch from. */
+  const savedKw = (p: Place) => savedPlaces.find((s) => s.lat === p.lat && s.lng === p.lng)?.chargerKw;
+  const changeVia = (i: number, place: Place) => setVia((list) => list.map((x, k) => (k === i ? place : x)));
+
   const override = (key: keyof TripSettings, value: string) =>
     setOverrides((o) => {
       const next = { ...o };
@@ -157,9 +196,27 @@ export function PlanScreen({
   ) : null;
 
   if (showTrip && trip) {
+    // A plan made in this session has not been read back: it starts open to anyone with the link.
+    const share: ShareState = shares[trip.id] ?? { token: trip.shareToken, visibility: "link", hideEnds: true };
     return (
       <>
-        <TripView trip={trip} onBack={() => setShowTrip(false)} onReturn={() => setReturning(true)} />
+        <TripView
+          trip={trip}
+          onBack={() => setShowTrip(false)}
+          onReturn={() => setReturning(true)}
+          onShare={() => setSharing(true)}
+          shareExtra={
+            <CopyLinkButton key={trip.id} tripId={trip.id} state={share} onBlocked={() => setSharing(true)} />
+          }
+        />
+        {sharing ? (
+          <ShareSheet
+            tripId={trip.id}
+            state={share}
+            onState={(state) => setShares((all) => ({ ...all, [trip.id]: state }))}
+            onClose={closeSharing}
+          />
+        ) : null}
         {returning ? (
           <ReturnSheet
             trip={trip}
@@ -206,20 +263,48 @@ export function PlanScreen({
               </span>
             </button>
             {via.map((v, i) => (
-              <div className="fieldrow" key={i}>
-                <span className="mark-via" />
-                <button type="button" className="fieldtext" onClick={() => setPicking({ via: i })}>
-                  <small>Passing through</small>
-                  <strong className={v ? "" : "is-empty"}>{v ? short(v.label) : "Choose a place"}</strong>
-                </button>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  aria-label={`Remove stop ${i + 1}`}
-                  onClick={() => setVia((list) => list.filter((_, k) => k !== i))}
-                >
-                  <CloseIcon />
-                </button>
+              <div className="fieldgroup" key={i}>
+                <div className="fieldrow">
+                  <span className="mark-via" />
+                  <button type="button" className="fieldtext" onClick={() => setPicking({ via: i })}>
+                    <small>Passing through</small>
+                    <strong className={v ? "" : "is-empty"}>{v ? short(v.label) : "Choose a place"}</strong>
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    aria-label={`Remove stop ${i + 1}`}
+                    onClick={() => setVia((list) => list.filter((_, k) => k !== i))}
+                  >
+                    <CloseIcon />
+                  </button>
+                </div>
+                {v ? (
+                  <div className="fieldextra">
+                    <div className="extra-row">
+                      <label htmlFor={`stay-${i}`}>Stopping here</label>
+                      <select id={`stay-${i}`} value={stayValue(v)} onChange={(e) => changeVia(i, withStay(v, e.target.value))}>
+                        {STAYS.some((o) => o.value === stayValue(v)) ? null : (
+                          <option value={stayValue(v)}>{span(v.stayMin ?? 0)}</option>
+                        )}
+                        {STAYS.map((o) => (
+                          <option key={o.value} value={o.value}>
+                            {o.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <ChargerFields
+                      label="I can charge here"
+                      kw={v.charger?.kw ?? null}
+                      startKw={savedKw(v)}
+                      onKw={(kw) => changeVia(i, withCharger(v, kw))}
+                    />
+                    {v.charger && !v.stayMin && !v.overnight ? (
+                      <p className="hint">The charger is used only if you stop here.</p>
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
             ))}
             <div className="fieldrow">
@@ -240,6 +325,16 @@ export function PlanScreen({
                 <PlusIcon />
               </button>
             </div>
+            {destination ? (
+              <div className="fieldextra">
+                <ChargerFields
+                  label="I can charge at the destination"
+                  kw={destination.charger?.kw ?? null}
+                  startKw={savedKw(destination)}
+                  onKw={(kw) => setDestination(withCharger(destination, kw))}
+                />
+              </div>
+            ) : null}
             <label className="fieldrow">
               <ClockIcon />
               <span className="fieldtext">

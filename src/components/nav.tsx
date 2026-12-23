@@ -2,10 +2,11 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { BrandMark, CarIcon, ListIcon, PersonIcon, RouteIcon } from "./icons";
+import { BrandMark, CarIcon, CompassIcon, ListIcon, PersonIcon, RouteIcon } from "./icons";
 
 const TABS = [
   { href: "/", label: "Plan", Icon: RouteIcon },
+  { href: "/explore", label: "Explore", Icon: CompassIcon },
   { href: "/trips", label: "Trips", Icon: ListIcon },
   { href: "/garage", label: "Garage", Icon: CarIcon },
   { href: "/you", label: "You", Icon: PersonIcon },
@@ -26,7 +27,7 @@ export function Nav({ userName }: { userName: string }) {
           Charge Yatra
         </Link>
         <nav aria-label="Main">
-          {TABS.slice(0, 3).map(({ href, label, Icon }) => (
+          {TABS.slice(0, 4).map(({ href, label, Icon }) => (
             <Link key={href} href={href} className="toplink" aria-current={isActive(href) ? "page" : undefined}>
               <Icon />
               {label}

@@ -41,10 +41,16 @@ const base = {
   connector: "CCS2" as const,
 };
 
+// Official maker images, loaded from their sites.
+const MAHINDRA = "https://www.mahindraelectricsuv.com/on/demandware.static/-/Sites-esuv-product-catalog/default";
+const mahindra = (path: string) => ({ url: `${MAHINDRA}/${path}`, credit: "Mahindra" });
+const xev9s = mahindra("dwa8f28381/images/XEV9/hires/PackThreeTech_Everest_White_1366x600.png");
+
 export const VEHICLES: Vehicle[] = [
   {
     ...base,
     id: "mahindra-xev9s-79",
+    image: xev9s,
     make: "Mahindra",
     model: "XEV 9S",
     variant: "79 kWh",
@@ -67,6 +73,7 @@ export const VEHICLES: Vehicle[] = [
   {
     ...base,
     id: "mahindra-xev9s-59",
+    image: xev9s,
     make: "Mahindra",
     model: "XEV 9S",
     variant: "59 kWh",
@@ -87,6 +94,7 @@ export const VEHICLES: Vehicle[] = [
   {
     ...base,
     id: "mahindra-xev9e-79",
+    image: mahindra("dwbbf758ff/images/XEV9E/hires/Pack4/Pack4_OceanicBlue_Matte_1366x600.png"),
     make: "Mahindra",
     model: "XEV 9e",
     variant: "79 kWh",
@@ -104,6 +112,7 @@ export const VEHICLES: Vehicle[] = [
   {
     ...base,
     id: "mahindra-be6-79",
+    image: mahindra("dwd42a8942/images/BE6/hires/LE/LE_GalaxyGrey_1366x600.png"),
     make: "Mahindra",
     model: "BE 6",
     variant: "79 kWh",
@@ -121,6 +130,7 @@ export const VEHICLES: Vehicle[] = [
   {
     ...base,
     id: "tata-harrier-ev-75",
+    image: { url: "https://s7ap1.scene7.com/is/image/tatapassenger/ar-sn-tata-harrier-eturna-ev-sideshot-v2-1", credit: "Tata Motors" },
     make: "Tata",
     model: "Harrier EV",
     variant: "75 kWh RWD",
@@ -138,6 +148,7 @@ export const VEHICLES: Vehicle[] = [
   {
     ...base,
     id: "tata-nexon-ev-45",
+    image: { url: "https://s7ap1.scene7.com/is/image/tatapassenger/City-10-5?wid=1200", credit: "Tata Motors" },
     make: "Tata",
     model: "Nexon EV",
     variant: "45 kWh",
@@ -155,6 +166,10 @@ export const VEHICLES: Vehicle[] = [
   {
     ...base,
     id: "hyundai-creta-electric-51",
+    image: {
+      url: "https://www.hyundai.com/content/dam/hyundai/in/en/data/find-a-car/creta-electric/exterior/creta-electric-side1.jpg",
+      credit: "Hyundai",
+    },
     make: "Hyundai",
     model: "Creta Electric",
     variant: "51.4 kWh",
@@ -172,6 +187,7 @@ export const VEHICLES: Vehicle[] = [
   {
     ...base,
     id: "mg-windsor-ev-53",
+    image: { url: "https://mgmotor.scene7.com/is/image/mgmotor/002-windsor-pro-exterior?wid=1200", credit: "MG Motor" },
     make: "MG",
     model: "Windsor EV",
     variant: "Pro 52.9 kWh",

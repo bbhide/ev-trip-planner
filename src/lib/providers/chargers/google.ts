@@ -5,20 +5,39 @@ import { fetchJson } from "../http";
 /** Each search returns at most 60 places, so long routes are searched in pieces. */
 const CHUNK_KM = 90;
 
-const FIELDS = [
+const BASE_FIELDS = [
   "places.id",
   "places.displayName",
   "places.location",
   "places.formattedAddress",
   "places.rating",
   "places.userRatingCount",
-  "places.evChargeOptions",
-  "places.reviews",
   "places.regularOpeningHours.periods",
   "places.googleMapsUri",
   "places.businessStatus",
   "nextPageToken",
-].join(",");
+];
+
+/**
+ * Plug details and review text. For chargers in India Google returns neither
+ * (checked on 387 stations, December 2026), and asking for them moves every
+ * request to the dearer "Enterprise + Atmosphere" price, so they are only
+ * requested when GOOGLE_PLACES_DETAIL=full.
+ */
+const DETAIL_FIELDS = ["places.evChargeOptions", "places.reviews"];
+
+const fieldMask = () =>
+  (process.env.GOOGLE_PLACES_DETAIL === "full" ? [...BASE_FIELDS, ...DETAIL_FIELDS] : BASE_FIELDS).join(",");
+
+/**
+ * Power stated in a station's name, such as "ChargeJet 120kW Ultra Fast".
+ * Operators in India often put it there, and it is the only power figure
+ * Google gives us. Some write "kWh" when they mean kW.
+ */
+export function kwFromName(name: string): number | undefined {
+  const kw = Number(name.match(/(?<!\d)(\d{2,3})\s*kwh?\b/i)?.[1]);
+  return kw >= 15 && kw <= 400 ? kw : undefined;
+}
 
 interface GooglePlace {
   id: string;
@@ -67,7 +86,8 @@ function chunks(path: LatLng[]): LatLng[][] {
 
 /**
  * EV chargers along the path from Google Places (New) "search along route".
- * This is the source that carries ratings, dated reviews and plug counts.
+ * The widest coverage of any source, with ratings and opening hours. Plug
+ * counts and reviews come only where Google publishes them (not in India).
  */
 export async function fetchGoogleChargers(path: LatLng[], apiKey: string): Promise<Charger[]> {
   const byId = new Map<string, Charger>();
@@ -81,7 +101,7 @@ export async function fetchGoogleChargers(path: LatLng[], apiKey: string): Promi
           headers: {
             "Content-Type": "application/json",
             "X-Goog-Api-Key": apiKey,
-            "X-Goog-FieldMask": FIELDS,
+            "X-Goog-FieldMask": fieldMask(),
           },
           body: JSON.stringify({
             textQuery: "EV charging station",
@@ -104,19 +124,23 @@ export async function fetchGoogleChargers(path: LatLng[], apiKey: string): Promi
 
 function toCharger(p: GooglePlace): Charger {
   const periods = p.regularOpeningHours?.periods ?? [];
+  const name = p.displayName?.text ?? "Charging station";
+  const listed: Connector[] = (p.evChargeOptions?.connectorAggregation ?? []).map((c) => ({
+    type: CONNECTOR_TYPES[c.type] ?? "Other",
+    kw: c.maxChargeRateKw,
+    count: c.count,
+    available: c.availableCount,
+  }));
+  const named = kwFromName(name);
   return {
     id: `google:${p.id}`,
     source: "google",
-    name: p.displayName?.text ?? "Charging station",
+    name,
     lat: p.location.latitude,
     lng: p.location.longitude,
     address: p.formattedAddress,
-    connectors: (p.evChargeOptions?.connectorAggregation ?? []).map((c) => ({
-      type: CONNECTOR_TYPES[c.type] ?? "Other",
-      kw: c.maxChargeRateKw,
-      count: c.count,
-      available: c.availableCount,
-    })),
+    // Fast chargers for cars in India are CCS2, so a power in the name is read as that plug.
+    connectors: listed.length || !named ? listed : [{ type: "CCS2", kw: named }],
     rating: p.rating,
     ratingCount: p.userRatingCount,
     reviews: (p.reviews ?? []).map((r) => ({

@@ -103,7 +103,14 @@ export function PlaceSheet({
                     key={p.id}
                     type="button"
                     className="rowline"
-                    onClick={() => onPick({ label: p.name, lat: p.lat, lng: p.lng })}
+                    onClick={() =>
+                      onPick({
+                        label: p.name,
+                        lat: p.lat,
+                        lng: p.lng,
+                        charger: p.chargerKw ? { kw: p.chargerKw } : undefined,
+                      })
+                    }
                   >
                     <PinIcon />
                     <span>

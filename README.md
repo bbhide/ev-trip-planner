@@ -98,12 +98,40 @@ there is nothing extra to deploy; set `ANTHROPIC_API_KEY` to turn it on.
 - **Return journey.** Every trip has a "Plan the return journey" button. It
   asks only when you leave and how much charge you set off with, then plans
   the same places in reverse with the same car and brief.
+- **Your own chargers.** Mark a saved place, a pass-through stop or the
+  destination as having a charger (3, 7.2 or 11 kW) and say how long you are
+  stopping. The planner treats the stay as a charging opportunity and shows it
+  as "Charge at <place>", with no grade or backups.
+- **Car photos.** Garage shows the maker's picture of each model (linked from
+  the maker's site, with credit). Upload a photo of your own car to replace it;
+  uploads are kept beside the database in `car-photos/`.
+
+## Sharing and Explore
+
+- Every saved trip has its own link, `/t/<token>`. A trip is one of: only me,
+  anyone with the link (the default for new trips), or listed in Explore.
+- A shared plan hides the exact start and end unless the owner turns that off:
+  the map line is trimmed and place names fall back to the town. Private stop
+  names are shortened the same way. Travel dates, the car and the head count
+  are shown; email and phone never are.
+- Signed-in visitors can rate a plan from 1 to 5 and leave a comment or a
+  typed suggestion: charging stop, hotel, add a stop, remove a stop.
+- Explore lists public plans by popularity (a rating average that is not
+  swayed by one or two votes) or by date, with search by place.
+- The 50-trip history limit covers private trips and link trips whose link
+  was never copied, rated or commented on. Shared trips are kept.
+
+## Hosting
+
+`deploy/` holds a systemd unit, an nginx site and `update.sh`, which installs
+or updates the app on an Ubuntu server behind Cloudflare. The app listens on
+127.0.0.1:3100 and keeps its database in `/var/lib/ev-trip-planner/`.
 
 ## Charger data
 
 | Source | Needs | Gives |
 | --- | --- | --- |
-| Google Places | `GOOGLE_MAPS_API_KEY` | Ratings, dated reviews, plugs, power. The one to use in production. |
+| Google Places | `GOOGLE_MAPS_API_KEY` | Chargers on any route, with ratings, opening hours and closed status. In India it returns no plug counts, power or review text; power is read from the station name when it is there. The one to use in production. |
 | Saved lists | files in `data/chargers/*.json` | Whatever you put in them. See below. |
 | Open Charge Map | `OPENCHARGEMAP_API_KEY` | Community data with dated comments. Patchy in India. |
 | OpenStreetMap | nothing | Locations and sometimes power. Sparse, no reviews, and the public servers are often slow. |
@@ -116,14 +144,20 @@ snapshots that go stale, not something to ship.
 
 - The assistant has only been exercised against a scripted stand-in for the
   model (`src/lib/assistant.test.ts`), not a live API key.
-- The Google Places provider is written against the documented API but has
-  not been run with a real key.
+- Google Places gives no power, plug count or review text for chargers in
+  India. When the network is one we know, the planner assumes that network's
+  usual power (a cautious figure taken from a hand-collected list) and labels
+  it "About 60 kW"; other stations show "Not listed" and are timed at 30 kW.
+  Saved lists still supply real figures where the two overlap.
 - Driving times come from a traffic model, not live traffic, and currently
   run about 10% shorter than Google Maps for the same road.
 - Only the Mahindra XEV 9S entry has been checked against published tests.
   Treat the other cars' mass and drag figures as placeholders.
-- Accounts are email and password in a local SQLite file: no email
-  verification or password reset.
+- Accounts are email, mobile number and password in a local SQLite file: no
+  email or SMS verification and no password reset.
+- Maker car pictures are loaded from the makers' own sites. They are the
+  makers' copyright and the links can break when a maker reorganises its site.
+- Ratings and comments have no moderation or reporting tools yet.
 - Wind, rain and battery ageing are not in the energy numbers (rain, fog and
   strong wind in the forecast are flagged as cautions); the side of the
   highway a charger sits on is not known.

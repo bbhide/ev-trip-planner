@@ -9,6 +9,8 @@ export interface Vehicle {
   make: string;
   model: string;
   variant: string;
+  /** The maker's own picture of the model, hotlinked. */
+  image?: { url: string; credit: string };
   batteryKwh: number;
   /** Energy actually available between 100% and 0% displayed. */
   usableKwh: number;
@@ -55,7 +57,7 @@ export interface Review {
 
 export interface Charger {
   id: string;
-  /** Which provider it came from: "google", "osm", "ocm", "import". */
+  /** Which provider it came from: "google", "osm", "ocm", "import"; "home" for the traveller's own. */
   source: string;
   name: string;
   operator?: string;
@@ -77,6 +79,8 @@ export interface ChargerScore {
   score: number;
   /** Best CCS2/DC power on site, kW (undefined when the source does not say). */
   kw?: number;
+  /** True when `kw` is the network's usual power, not a figure listed for this site. */
+  kwEstimated?: boolean;
   stalls?: number;
   /** Human-readable reasons behind the score, strongest first. */
   reasons: string[];
@@ -94,6 +98,25 @@ export interface RouteData {
   path: LatLng[];
   /** Router speed (km/h) for the segment ending at path[i]; path[0] is unused. */
   segSpeedKmh: number[];
+  /** Kilometres from the start to each via point, in order. Absent when the route has none. */
+  viaKm?: number[];
+}
+
+/**
+ * A place where the traveller has said they will stop, already located on the
+ * route. The plan has to pass through it, unlike a public charger, which the
+ * planner is free to pick or skip.
+ */
+export interface PlannedStay extends LatLng {
+  label: string;
+  /** Position along the route. */
+  km: number;
+  /** Rating of the traveller's own charger here, kW. Absent when there is none. */
+  chargerKw?: number;
+  /** How long they stop, minutes. Ignored when `overnight` is set. */
+  stayMin?: number;
+  /** They sleep here and leave at the day-start time next morning. */
+  overnight?: boolean;
 }
 
 /** One sample along the route, cumulative from the origin. */
@@ -193,8 +216,22 @@ export type TripEvent =
       /** A named place close to the break point, when one is known. */
       place?: string;
     }
+  /**
+   * A stop with a charger, or a stay the traveller asked for. Three cases:
+   *
+   * - public charger: `own` is absent.
+   * - their own charger: `own` is true and `placed.score.kw` is a number.
+   *   Nobody has rated it, so do not show `placed.score.score` as a grade.
+   * - a stay with no charger: `own` is true and `placed.score.kw` is undefined.
+   *   Nothing is charged: socOut equals socIn, kwh and chargeMin are 0.
+   *
+   * When `own` is set, `placed.charger.source` is "home", `placed.charger.name`
+   * is the label the traveller gave the place, `backups` is always empty, and
+   * `meal` may name more than one meal ("Lunch and Dinner").
+   */
   | {
       type: "charge";
+      own?: true;
       placed: PlacedCharger;
       arriveAt: string;
       departAt: string;
@@ -217,16 +254,20 @@ export interface TripPlan {
   summary: {
     distanceKm: number;
     driveMin: number;
+    /** Time spent at public chargers, night halts left out. */
     chargeMin: number;
+    /** Breaks on the road, plus daytime stays the traveller asked for. */
     breakMin: number;
+    /** Nights, whether at a public charger or at the traveller's own place. */
     overnightMin: number;
     totalMin: number;
     kwh: number;
     avgWhPerKm: number;
+    /** Stops where the car charges, own chargers included. */
     chargeStops: number;
     arrivalSoc: number;
     arriveAt: string;
-    /** Mean score of the chosen chargers. */
+    /** Mean score of the public chargers chosen; 0 when there are none. */
     avgChargerScore: number;
     /** Full-charge range under these conditions, km. */
     rangeKm: number;

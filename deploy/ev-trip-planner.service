@@ -1,0 +1,29 @@
+# /etc/systemd/system/ev-trip-planner.service
+# Installed by deploy/update.sh. Change it in the repo, not on the server.
+[Unit]
+Description=EV trip planner web app
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=evtrip
+Group=evtrip
+WorkingDirectory=/srv/ev-trip-planner/app
+Environment=NODE_ENV=production
+Environment=DATABASE_PATH=/var/lib/ev-trip-planner/app.db
+# Optional keys (see .env.example). The file may be absent.
+EnvironmentFile=-/etc/ev-trip-planner.env
+ExecStart=/usr/bin/node node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 3100
+Restart=always
+RestartSec=3
+StateDirectory=ev-trip-planner
+StateDirectoryMode=0700
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/srv/ev-trip-planner/app/.next
+MemoryMax=600M
+
+[Install]
+WantedBy=multi-user.target

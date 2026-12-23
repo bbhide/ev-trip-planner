@@ -44,5 +44,6 @@ next-env.d.ts
 # local data
 /data/*.db*
 /data/chargers/*.json
+/data/car-photos/
 .env*.local
 !.env.example

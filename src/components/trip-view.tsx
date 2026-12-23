@@ -1,7 +1,20 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo, useState } from "react";
-import { BackIcon, ReturnIcon } from "./icons";
+import {
+  BackIcon,
+  BedIcon,
+  BoltIcon,
+  CupIcon,
+  FlagIcon,
+  FoodIcon,
+  HomeChargerIcon,
+  HomeIcon,
+  PinIcon,
+  ReturnIcon,
+  ShareIcon,
+} from "./icons";
 import { RouteMap, type MapStop } from "./route-map";
 import { pc, span, spanShort, when } from "@/lib/format";
 import type { Advice, LegAdvice, WeatherSummary } from "@/lib/planner/advice";
@@ -30,6 +43,79 @@ const mapsLink = (lat: number, lng: number) =>
   `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
 const chargerLink = (p: PlacedCharger) => p.charger.url ?? mapsLink(p.charger.lat, p.charger.lng);
 const sameDay = (a: string, b: string) => a.slice(0, 10) === b.slice(0, 10);
+const short = (label: string) => label.split(",")[0];
+
+/** Their own charger: dependable by definition, so it carries no grade or backups. */
+const ownCharger = (e: Charge) => !!e.own && e.placed.score.kw !== undefined;
+const noCharger = (e: Charge) => !!e.own && e.placed.score.kw === undefined;
+const chargeName = (e: Charge) => (e.own ? short(e.placed.charger.name) : e.placed.charger.name);
+const chargeTitle = (e: Charge) => `${noCharger(e) ? "Stop" : "Charge"} at ${chargeName(e)}`;
+const isMeal = (reason: string) => /breakfast|lunch|dinner|meal|food|snack|eat/i.test(reason);
+
+type Kind = "charge" | "own" | "stay" | "food" | "night" | "rest" | "start" | "end";
+
+const KINDS: Record<Kind, { label: string; Icon: () => React.ReactNode }> = {
+  charge: { label: "Charging", Icon: BoltIcon },
+  own: { label: "Own charger", Icon: HomeChargerIcon },
+  stay: { label: "Stay without charging", Icon: HomeIcon },
+  food: { label: "Food stop", Icon: FoodIcon },
+  night: { label: "Overnight stay", Icon: BedIcon },
+  rest: { label: "Rest break", Icon: CupIcon },
+  start: { label: "Start", Icon: PinIcon },
+  end: { label: "Destination", Icon: FlagIcon },
+};
+
+function chargeKinds(e: Charge): Kind[] {
+  const out: Kind[] = [ownCharger(e) ? "own" : noCharger(e) ? "stay" : "charge"];
+  if (e.meal) out.push("food");
+  if (e.overnight) out.push("night");
+  return out;
+}
+
+/** A title with the icons that say what happens there. */
+function Title({ kinds, children }: { kinds: Kind[]; children: React.ReactNode }) {
+  return (
+    <h3 className="stop-title">
+      <span className="stop-icons">
+        {kinds.map((k) => {
+          const { label, Icon } = KINDS[k];
+          return (
+            <span key={k} role="img" aria-label={label} title={label}>
+              <Icon />
+            </span>
+          );
+        })}
+      </span>
+      <span>{children}</span>
+    </h3>
+  );
+}
+
+/** Battery and distance at a stop: the three things a driver checks. */
+function Facts({ km, total, arrive, leave }: { km: number; total: number; arrive: number; leave?: number }) {
+  return (
+    <dl className={`facts ${leave === undefined ? "" : "is-four"}`}>
+      <div>
+        <dt>On arrival</dt>
+        <dd>{pc(arrive)}</dd>
+      </div>
+      {leave === undefined ? null : (
+        <div>
+          <dt>On leaving</dt>
+          <dd>{pc(leave)}</dd>
+        </div>
+      )}
+      <div>
+        <dt>Driven</dt>
+        <dd>{Math.round(km)} km</dd>
+      </div>
+      <div>
+        <dt>Left to go</dt>
+        <dd>{Math.max(0, Math.round(total - km))} km</dd>
+      </div>
+    </dl>
+  );
+}
 
 function Cell({ value }: { value: number }) {
   return (
@@ -64,7 +150,7 @@ function Backups({ e }: { e: Charge }) {
               <a href={chargerLink(b.placed)} target="_blank" rel="noreferrer">
                 {b.placed.charger.name}
               </a>
-              , {b.placed.score.kw ? `${b.placed.score.kw} kW, ` : ""}
+              , {b.placed.score.kw ? `${b.placed.score.kwEstimated ? "about " : ""}${b.placed.score.kw} kW, ` : ""}
               {Math.round(b.extraKm)} km {b.placed.km >= e.placed.km ? "further on" : "back"}. You
               would reach it with {pc(b.arrivalSoc)}. Grade {grade(b.placed.score.score).letter}.
             </li>
@@ -75,56 +161,77 @@ function Backups({ e }: { e: Charge }) {
   );
 }
 
-function StopCard({ e, n, of, settings }: { e: Charge; n: number; of: number; settings: TripSettings }) {
+function StopCard({
+  e,
+  number,
+  settings,
+  total,
+  theirs,
+}: {
+  e: Charge;
+  /** "Stop 2 of 3", for public charging stops only. */
+  number: string | null;
+  settings: TripSettings;
+  total: number;
+  /** Someone else's plan, so their charger is not "yours". */
+  theirs: boolean;
+}) {
   const { charger, score, km } = e.placed;
   const g = grade(score.score);
+  const own = ownCharger(e);
+  const stay = noCharger(e);
   return (
     <article className="stop">
       <div className="stop-top">
         <div>
-          <span className="stop-n">
-            Stop {n} of {of}, km {Math.round(km)}
-          </span>
-          <h3>{charger.name}</h3>
-          {charger.address ? <p className="small muted">{charger.address}</p> : null}
+          <span className="stop-n">{number ? `${number}, km ${Math.round(km)}` : `km ${Math.round(km)}`}</span>
+          <Title kinds={chargeKinds(e)}>{e.own ? chargeTitle(e) : charger.name}</Title>
+          {!e.own && charger.address ? <p className="small muted">{charger.address}</p> : null}
         </div>
-        <span className={`grade ${g.cls}`} title={`${g.word}: ${score.score} out of 100`} aria-label={`Charging grade ${g.letter}, ${g.word}`}>
-          {g.letter}
-        </span>
+        {e.own ? null : (
+          <span className={`grade ${g.cls}`} title={`${g.word}: ${score.score} out of 100`} aria-label={`Charging grade ${g.letter}, ${g.word}`}>
+            {g.letter}
+          </span>
+        )}
       </div>
       <div className="tags">
         <span className="tag is-dark">{when(e.arriveAt)}</span>
+        {own ? <span className="tag is-stone">{theirs ? "Their own charger" : "Your charger"}</span> : null}
+        {stay ? <span className="tag is-stone">No charging here</span> : null}
         {e.overnight ? <span className="tag is-stone">Night halt</span> : null}
         {e.meal ? <span className="tag is-stone">{e.meal}</span> : null}
-        {score.lastReviewDays !== undefined ? (
+        {!e.own && score.lastReviewDays !== undefined ? (
           <span className="tag">
             Reviewed {score.lastReviewDays < 1 ? "today" : score.lastReviewDays === 1 ? "yesterday" : `${score.lastReviewDays} days ago`}
           </span>
         ) : null}
       </div>
-      <div className="tiles">
-        <div>
-          <small>Charging</small>
-          <strong>{e.chargeMin < 2 ? "Optional" : spanShort(e.chargeMin)}</strong>
-        </div>
-        <div>
-          <small>Power</small>
-          <strong>{score.kw ? `${score.kw} kW` : "Not listed"}</strong>
-        </div>
-        <div>
-          <small>Plugs</small>
-          <strong>{score.stalls ?? "?"}</strong>
-        </div>
-      </div>
-      <div className="battery">
-        <span>{pc(e.socIn)}</span>
-        <div className="battery-bar" aria-hidden="true">
-          <i className="gain" style={{ width: `${e.socOut}%` }} />
-          <i className="had" style={{ width: `${e.socIn}%` }} />
-          <i className="buffer" style={{ left: `${settings.minArrivalSoc}%` }} />
-        </div>
-        <span>{pc(e.socOut)}</span>
-      </div>
+      <Facts km={km} total={total} arrive={e.socIn} leave={stay ? undefined : e.socOut} />
+      {stay ? null : (
+        <>
+          <div className={`tiles ${own ? "is-two" : ""}`}>
+            <div>
+              <small>Charging</small>
+              <strong>{e.chargeMin < 2 ? "Optional" : spanShort(e.chargeMin)}</strong>
+            </div>
+            <div>
+              <small>Power</small>
+              <strong>{score.kw ? `${score.kwEstimated ? "About " : ""}${score.kw} kW` : "Not listed"}</strong>
+            </div>
+            {own ? null : (
+              <div>
+                <small>Plugs</small>
+                <strong>{score.stalls ?? "?"}</strong>
+              </div>
+            )}
+          </div>
+          <div className="battery-bar" aria-hidden="true">
+            <i className="gain" style={{ width: `${e.socOut}%` }} />
+            <i className="had" style={{ width: `${e.socIn}%` }} />
+            <i className="buffer" style={{ left: `${settings.minArrivalSoc}%` }} />
+          </div>
+        </>
+      )}
       <p className="small">
         {e.overnight
           ? `Back on the road ${when(e.departAt)}. `
@@ -132,7 +239,7 @@ function StopCard({ e, n, of, settings }: { e: Charge; n: number; of: number; se
         <a href={chargerLink(e.placed)} target="_blank" rel="noreferrer">
           Open in Google Maps
         </a>
-        {e.overnight ? (
+        {e.overnight && !own ? (
           <>
             {" or "}
             <a href={`https://www.google.com/maps/search/hotels/@${charger.lat},${charger.lng},14z`} target="_blank" rel="noreferrer">
@@ -141,28 +248,45 @@ function StopCard({ e, n, of, settings }: { e: Charge; n: number; of: number; se
           </>
         ) : null}
       </p>
-      <details>
-        <summary>
-          Why grade {g.letter}: {g.word.toLowerCase()}
-        </summary>
-        <ul>
-          {score.reasons.slice(0, 5).map((r) => (
-            <li key={r}>{r}</li>
-          ))}
-          {e.notes.map((note) => (
-            <li key={note}>
-              <strong>{note}</strong>
-            </li>
-          ))}
-        </ul>
-      </details>
-      <Backups e={e} />
+      {e.own ? (
+        e.notes.map((note) => (
+          <p className="small" key={note}>
+            <strong>{note}</strong>
+          </p>
+        ))
+      ) : (
+        <>
+          <details>
+            <summary>
+              Why grade {g.letter}: {g.word.toLowerCase()}
+            </summary>
+            <ul>
+              {score.reasons.slice(0, 5).map((r) => (
+                <li key={r}>{r}</li>
+              ))}
+              {e.notes.map((note) => (
+                <li key={note}>
+                  <strong>{note}</strong>
+                </li>
+              ))}
+            </ul>
+          </details>
+          <Backups e={e} />
+        </>
+      )}
     </article>
   );
 }
 
+/** A break has no battery level of its own: it is where the drive before it ended. */
+function socBefore(events: TripEvent[], index: number): number {
+  const drive = events.slice(0, index).findLast((e) => e.type === "drive");
+  return drive?.type === "drive" ? drive.socEnd : 0;
+}
+
 function Timeline({ option }: { option: RoutePlan }) {
   const legAt = new Map((option.advice?.legs ?? []).map((l) => [l.eventIndex, l]));
+  const total = option.plan.summary.distanceKm;
   return (
     <div className="road">
       {option.plan.events.map((e, i) => {
@@ -172,7 +296,7 @@ function Timeline({ option }: { option: RoutePlan }) {
               <div className="halt is-end" key={i}>
                 <Stone km={0} />
                 <span className="halt-time">{when(e.at)}</span>
-                <h3>Leave {e.label.split(",")[0]}</h3>
+                <Title kinds={["start"]}>Leave {short(e.label)}</Title>
                 <p className="small">Battery at {pc(e.soc)}.</p>
               </div>
             );
@@ -193,7 +317,8 @@ function Timeline({ option }: { option: RoutePlan }) {
                 <span className="halt-time">
                   {when(e.at)}, {span(e.minutes)}
                 </span>
-                <h3>{e.reason}</h3>
+                <Title kinds={[isMeal(e.reason) ? "food" : "rest"]}>{e.reason}</Title>
+                <Facts km={e.km} total={total} arrive={socBefore(option.plan.events, i)} />
                 <p className="small">
                   {e.place ? `Good place to pull over: ${e.place}. ` : "Pull over wherever looks good around here. "}
                   <a href={mapsLink(e.lat, e.lng)} target="_blank" rel="noreferrer">
@@ -209,14 +334,11 @@ function Timeline({ option }: { option: RoutePlan }) {
                 <span className="halt-time">
                   {when(e.arriveAt)} to {when(e.departAt, !sameDay(e.arriveAt, e.departAt))}
                 </span>
-                <h3>
-                  {e.overnight ? "Night halt: " : e.meal ? `${e.meal}: ` : "Charge: "}
-                  {e.placed.charger.name}
-                </h3>
-                <p className="small">
-                  Battery {pc(e.socIn)} to {pc(e.socOut)}
-                  {e.chargeMin >= 2 ? `, ${span(e.chargeMin)} on the charger` : ""}.
-                </p>
+                <Title kinds={chargeKinds(e)}>
+                  {e.own ? chargeTitle(e) : `${e.overnight ? "Night halt" : (e.meal ?? "Charge")}: ${e.placed.charger.name}`}
+                </Title>
+                <Facts km={e.placed.km} total={total} arrive={e.socIn} leave={noCharger(e) ? undefined : e.socOut} />
+                {e.chargeMin >= 2 ? <p className="small">{span(e.chargeMin)} on the charger.</p> : null}
               </div>
             );
           case "arrive":
@@ -224,7 +346,7 @@ function Timeline({ option }: { option: RoutePlan }) {
               <div className="halt is-end" key={i}>
                 <Stone km={option.plan.summary.distanceKm} />
                 <span className="halt-time">{when(e.at)}</span>
-                <h3>Arrive {e.label.split(",")[0]}</h3>
+                <Title kinds={["end"]}>Arrive {short(e.label)}</Title>
                 <p className="small">
                   Battery at {pc(e.soc)}, good for about {Math.round((e.soc / 100) * option.plan.summary.rangeKm)} km more.
                 </p>
@@ -331,15 +453,35 @@ function Driving({ advice }: { advice: Advice }) {
   );
 }
 
-/** One planned trip: map, headline numbers, charging stops and the full timeline. */
+/**
+ * One planned trip: map, headline numbers, charging stops and the full timeline.
+ * The shared page reuses it without the owner's actions.
+ */
 export function TripView({
   trip,
   onBack,
+  backHref,
   onReturn,
+  onShare,
+  shareExtra,
+  theirs = false,
+  byline,
+  below,
 }: {
   trip: PlannedTrip;
-  onBack: () => void;
-  onReturn: () => void;
+  /** With neither onBack nor backHref there is no back button. */
+  onBack?: () => void;
+  backHref?: string;
+  onReturn?: () => void;
+  onShare?: () => void;
+  /** Sits beside the Share button. */
+  shareExtra?: React.ReactNode;
+  /** The viewer is not the person whose plan this is. */
+  theirs?: boolean;
+  /** A second line under the title, such as who shared the plan. */
+  byline?: string;
+  /** Shown under the plan. Gets the route being looked at. */
+  below?: (option: RoutePlan | undefined) => React.ReactNode;
 }) {
   const { result, request } = trip;
   const [picked, setPicked] = useState(0);
@@ -359,8 +501,8 @@ export function TripView({
         out.push({
           lat: e.placed.charger.lat,
           lng: e.placed.charger.lng,
-          label: `${e.placed.charger.name}: ${pc(e.socIn)} to ${pc(e.socOut)}`,
-          kind: e.overnight ? "night" : "charge",
+          label: noCharger(e) ? chargeTitle(e) : `${chargeName(e)}: ${pc(e.socIn)} to ${pc(e.socOut)}`,
+          kind: e.overnight ? "night" : noCharger(e) ? "break" : "charge",
         });
       } else if (e.type === "break") {
         out.push({ lat: e.lat, lng: e.lng, label: e.reason, kind: "break" });
@@ -373,9 +515,10 @@ export function TripView({
   if (!option) {
     return (
       <>
-        <TripBar trip={trip} onBack={onBack} />
+        <TripBar trip={trip} onBack={onBack} backHref={backHref} byline={byline} />
         <div className="screen">
           <p className="error">No route was found between these places.</p>
+          {below?.(undefined)}
         </div>
       </>
     );
@@ -384,12 +527,13 @@ export function TripView({
   const { plan } = option;
   const s = plan.summary;
   const charges = plan.events.filter((e): e is Charge => e.type === "charge");
+  const publicStops = charges.filter((e) => !e.own);
   const used = option.sources.filter((r) => r.count > 0);
   const missing = option.sources.filter((r) => r.count === 0 && r.note);
 
   return (
     <>
-      <TripBar trip={trip} onBack={onBack} />
+      <TripBar trip={trip} onBack={onBack} backHref={backHref} byline={byline} />
       <div className="trip">
         {plan.feasible ? (
           <aside className="trip-map">
@@ -414,7 +558,7 @@ export function TripView({
         </div>
       ) : null}
 
-      <div className="screen has-dock">
+      <div className={`screen ${below ? "" : "has-dock"}`}>
         {!plan.feasible ? (
           <div className="error" role="alert" style={{ marginTop: 14 }}>
             <strong>This route cannot be planned with the chargers we know about.</strong>
@@ -460,9 +604,21 @@ export function TripView({
 
             {option.weather ? <Weather weather={option.weather} /> : null}
 
-            <button type="button" className="btn-quiet is-wide" style={{ marginTop: 10 }} onClick={onReturn}>
-              <ReturnIcon /> Plan the return journey
-            </button>
+            {onReturn || onShare ? (
+              <div className="trip-actions">
+                {onReturn ? (
+                  <button type="button" className="btn-quiet is-wide" onClick={onReturn}>
+                    <ReturnIcon /> Plan the return journey
+                  </button>
+                ) : null}
+                {onShare ? (
+                  <button type="button" className="btn-quiet is-wide" onClick={onShare}>
+                    <ShareIcon /> Share
+                  </button>
+                ) : null}
+                {shareExtra}
+              </div>
+            ) : null}
 
             {plan.relaxed.length > 0 ? (
               <p className="notice">
@@ -497,7 +653,14 @@ export function TripView({
                 </div>
               ) : (
                 charges.map((e, i) => (
-                  <StopCard key={e.placed.charger.id + i} e={e} n={i + 1} of={charges.length} settings={result.settings} />
+                  <StopCard
+                    key={e.placed.charger.id + i}
+                    e={e}
+                    number={e.own ? null : `Stop ${publicStops.indexOf(e) + 1} of ${publicStops.length}`}
+                    settings={result.settings}
+                    total={s.distanceKm}
+                    theirs={theirs}
+                  />
                 ))
               )
             ) : tab === "driving" && option.advice ? (
@@ -540,6 +703,7 @@ export function TripView({
             </p>
           </div>
         </details>
+        {below?.(option)}
       </div>
         </section>
       </div>
@@ -547,15 +711,32 @@ export function TripView({
   );
 }
 
-function TripBar({ trip, onBack }: { trip: PlannedTrip; onBack: () => void }) {
+function TripBar({
+  trip,
+  onBack,
+  backHref,
+  byline,
+}: {
+  trip: PlannedTrip;
+  onBack?: () => void;
+  backHref?: string;
+  byline?: string;
+}) {
   return (
-    <header className="tripbar">
-      <button type="button" className="icon-btn" onClick={onBack} aria-label="Back to planning">
-        <BackIcon />
-      </button>
+    <header className={`tripbar ${onBack || backHref ? "" : "is-plain"}`}>
+      {onBack ? (
+        <button type="button" className="icon-btn" onClick={onBack} aria-label="Back to planning">
+          <BackIcon />
+        </button>
+      ) : backHref ? (
+        <Link href={backHref} className="icon-btn" aria-label="Back to Explore">
+          <BackIcon />
+        </Link>
+      ) : null}
       <div style={{ minWidth: 0 }}>
         <strong>{trip.title}</strong>
         <span>Leaving {when(trip.request.departAt)}</span>
+        {byline ? <span className="byline">{byline}</span> : null}
       </div>
     </header>
   );

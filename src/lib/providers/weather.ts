@@ -36,22 +36,24 @@ const fill = (xs: (number | null)[] | undefined, fallback: number) =>
 
 /**
  * Hourly weather for points along the route, covering the departure day and
- * the three after it. Within the forecast window this is the forecast; for
+ * the three after it, plus `extraDays` for time spent staying at places. Within the forecast window this is the forecast; for
  * dates further out it is what the weather did on the same dates last year,
  * which is a fair guide to the season.
  */
 export async function fetchRouteWeather(
   points: (LatLng & { km: number })[],
   departIso: string,
+  extraDays = 0,
 ): Promise<RouteWeather | null> {
   const start = new Date(`${departIso.slice(0, 10)}T00:00:00Z`).getTime();
   if (Number.isNaN(start) || points.length === 0) return null;
+  const days = 3 + extraDays;
   const daysAhead = (start - Date.now()) / DAY;
-  const forecast = daysAhead > -1.5 && daysAhead < 12;
+  const forecast = daysAhead > -1.5 && daysAhead + days < 15;
   // Last year's dates, shifted by exactly 52 weeks so weekdays line up.
-  const shift = forecast ? 0 : Math.ceil((start + 3 * DAY - Date.now() + 6 * DAY) / (364 * DAY)) * 364 * DAY;
+  const shift = forecast ? 0 : Math.ceil((start + days * DAY - Date.now() + 6 * DAY) / (364 * DAY)) * 364 * DAY;
   const from = isoDate(start - shift);
-  const to = isoDate(start - shift + 3 * DAY);
+  const to = isoDate(start - shift + days * DAY);
   const lat = points.map((p) => p.lat.toFixed(3)).join(",");
   const lng = points.map((p) => p.lng.toFixed(3)).join(",");
   const url = forecast

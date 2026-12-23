@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { signOut } from "../actions";
+import { PhoneForm } from "@/components/phone-form";
 import { SavedBrief } from "@/components/saved-brief";
 import { SavedPlaces } from "@/components/saved-places";
 import { ASSISTANT_MODEL, assistantConfigured } from "@/lib/assistant";
@@ -23,6 +24,9 @@ export default async function YouPage() {
 
         <h2 className="section-title">Saved places</h2>
         <SavedPlaces initial={listPlaces(user.id)} />
+
+        <h2 className="section-title">Phone</h2>
+        <PhoneForm phone={user.phone} />
 
         <h2 className="section-title">Trip assistant</h2>
         <div className="panel">

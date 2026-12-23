@@ -8,6 +8,7 @@ import type {
   LatLng,
   Meal,
   PlacedCharger,
+  PlannedStay,
   ProfilePoint,
   RouteData,
   TripEvent,
@@ -27,6 +28,16 @@ const UNKNOWN_KW = 30;
 /** Detours run on slow local roads. */
 const DETOUR_KMH = 30;
 const MIN_LEG_KM = 25;
+/** Share of a home charger's power that reaches the battery. */
+const AC_TO_BATTERY = 0.9;
+/** How far past the usual end of the day it is worth driving to sleep at one's own place. */
+const OWN_BED_GRACE_MIN = 120;
+/** Cost of paying for a charge right before reaching one's own charger. */
+const JUST_BEFORE_OWN_MIN = 15;
+/** Rough length of a public charging stop, for looking ahead. */
+const TYPICAL_STOP_MIN = 35;
+/** Shortest time in which people can eat at a place they are staying. */
+const QUICK_MEAL_MIN = 20;
 
 // ---- time helpers: naive local timestamps, no timezone maths ---------------
 
@@ -94,7 +105,26 @@ export function placeChargers(
 interface Node {
   km: number;
   idx: number;
+  /** Set for a public charger. */
   placed?: PlacedCharger;
+  /** Set for a stop the traveller asked for. */
+  stay?: Stay;
+  /** Charge to arrive with here, where it differs from the usual buffer. */
+  floor?: number;
+}
+
+/** A stop the traveller asked for: the plan has to include it, in this order. */
+interface Stay {
+  order: number;
+  km: number;
+  idx: number;
+  /** Power reaching the battery, kW; 0 without a charger. */
+  kw: number;
+  overnight: boolean;
+  /** Length of the stop. For a night this is the best estimate so far. */
+  minutes: number;
+  /** Stand-in for a public charger, so the plan's events all look alike. */
+  placed: PlacedCharger;
 }
 
 interface Limits {
@@ -160,23 +190,54 @@ function findBackupFlags(ctx: Ctx, cands: PlacedCharger[], limits: Limits): bool
  * charger (in route order) and the destination. Leaving a charger, the car
  * takes on exactly enough to reach the next node at the planned arrival
  * level, so the charge state at each node is known and one label per node is
- * enough. Returns the chosen chargers, or null when no chain reaches the end.
+ * enough. Returns the chosen stops, or null when no chain reaches the end.
+ *
+ * Stays with the traveller's own charger cut the route into sections, and no
+ * edge may jump over one. What such a stay adds is fixed by its length, so how
+ * full the car arrives decides how far it gets afterwards. Each stay therefore
+ * appears once per possible arrival level, and the path picks among them:
+ * arriving low is cheapest unless the next section needs more.
+ *
+ * Stays without a charger are left out. Nothing changes there, so the leg
+ * across one is held to the usual buffer at the next place that can charge.
  */
 function solveStops(
   ctx: Ctx,
   placed: PlacedCharger[],
   limits: Limits,
+  stays: Stay[],
   start: Node & { soc: number } = { km: 0, idx: 0, soc: ctx.settings.startSoc },
-): { stops: PlacedCharger[]; considered: number } | null {
+): { stops: Node[]; considered: number } | null {
   const { vehicle: v, settings: s, profile } = ctx;
   const cands = placed.filter((p) => usable(p, limits) && p.km > start.km);
   const backups = findBackupFlags(ctx, cands, limits);
   const last = profile.length - 1;
-  const nodes: Node[] = [
-    start,
-    ...cands.map((p) => ({ km: p.km, idx: p.profileIndex, placed: p })),
-    { km: profile[last].km, idx: last },
-  ];
+
+  const nodes: Node[] = [start];
+  /** For each node, the last one it may drive to: the end of its section. */
+  const until: number[] = [];
+  const hasBackup = new Set<Node>();
+  let sectionKm = -Infinity;
+  const closeSection = (endKm: number, ends: Node[]) => {
+    cands.forEach((p, i) => {
+      if (p.km <= sectionKm || p.km > endKm) return;
+      const node: Node = { km: p.km, idx: p.profileIndex, placed: p };
+      if (backups[i]) hasBackup.add(node);
+      nodes.push(node);
+    });
+    while (until.length < nodes.length) until.push(nodes.length + ends.length - 1);
+    nodes.push(...ends);
+    sectionKm = endKm;
+  };
+  for (const stay of stays) {
+    if (!stay.kw) continue;
+    const levels: Node[] = [];
+    for (let floor = ownFloor(s); floor < 100; floor += 5)
+      levels.push({ km: stay.km, idx: stay.idx, stay, floor });
+    closeSection(stay.km, levels);
+  }
+  closeSection(Infinity, [{ km: profile[last].km, idx: last, floor: s.destinationMinSoc }]);
+
   const n = nodes.length;
   const pct = (kwh: number) => (kwh / v.usableKwh) * 100;
   const cost = new Array<number>(n).fill(Infinity);
@@ -190,23 +251,29 @@ function solveStops(
   for (let i = 0; i < n - 1; i++) {
     if (cost[i] === Infinity) continue;
     const from = nodes[i];
-    for (let j = i + 1; j < n; j++) {
+    /** Charge on leaving, where the stop itself decides it: the start and own chargers. */
+    const leaveSoc =
+      i === 0 ? start.soc : from.stay ? socAfterStay(ctx, from.stay, arrSoc[i], from.stay.minutes) : null;
+    const end = nodes[until[i]];
+    const lowestFloor = Math.min(limits.minArrivalSoc, end.stay ? ownFloor(s) : s.destinationMinSoc);
+    for (let j = i + 1; j <= until[i]; j++) {
       const to = nodes[j];
-      const isDest = j === n - 1;
-      if (!isDest && to.km - from.km < MIN_LEG_KM) continue;
+      // The arrival levels of one stay are alternatives, not separate stops.
+      if (to.stay && to.stay === from.stay) continue;
+      if (to.placed && !from.stay && to.km - from.km < MIN_LEG_KM) continue;
       const need = pct(legEnergyKwh(ctx, from, to));
-      const floor = isDest ? s.destinationMinSoc : limits.minArrivalSoc;
-      const ceiling = i === 0 ? start.soc : limits.maxChargeSoc;
+      const floor = to.floor ?? limits.minArrivalSoc;
+      const ceiling = leaveSoc ?? limits.maxChargeSoc;
       if (need + floor > ceiling) {
         // Energy only grows with distance, so later nodes are out of reach too.
-        if (profile[to.idx].kwh - profile[from.idx].kwh > (v.usableKwh * (100 - floor)) / 100)
+        if (profile[to.idx].kwh - profile[from.idx].kwh > (v.usableKwh * (100 - lowestFloor)) / 100)
           break;
         continue;
       }
       let charge = 0;
       let arrive: number;
-      if (i === 0) {
-        arrive = start.soc - need;
+      if (leaveSoc !== null) {
+        arrive = leaveSoc - need;
       } else {
         const depart = floor + need;
         if (depart <= arrSoc[i] + 0.5) continue; // no reason to have stopped
@@ -219,12 +286,13 @@ function solveStops(
       let c = cost[i] + charge + drive + extraStints * (s.restMin + 5);
       if (to.placed) {
         c += (100 - to.placed.score.score) * RISK_MIN_PER_POINT;
-        if (!backups[j - 1]) c += NO_BACKUP_PENALTY_MIN;
+        if (!hasBackup.has(to)) c += NO_BACKUP_PENALTY_MIN;
       }
-      // Arriving with spare charge shortens the next session: credit it.
-      const spare = to.placed
-        ? (((arrive - floor) / 100) * v.usableKwh * 60) / Math.min(stationKw(to.placed), 150)
-        : 0;
+      if (to.stay && from.placed && to.km - from.km < MIN_LEG_KM) c += JUST_BEFORE_OWN_MIN;
+      // Arriving with spare charge shortens the next session: credit it. After
+      // a stay the next session is at some public charger not yet chosen.
+      const spareKw = to.placed ? Math.min(stationKw(to.placed), 150) : to.stay ? 60 : Infinity;
+      const spare = (((arrive - floor) / 100) * v.usableKwh * 60) / spareKw;
       if (c - spare < rank[j]) {
         rank[j] = c - spare;
         cost[j] = c;
@@ -234,9 +302,93 @@ function solveStops(
     }
   }
   if (cost[n - 1] === Infinity) return null;
-  const stops: PlacedCharger[] = [];
-  for (let k = prev[n - 1]; k > 0; k = prev[k]) stops.unshift(nodes[k].placed!);
+  const stops: Node[] = [];
+  for (let k = prev[n - 1]; k > 0; k = prev[k]) stops.unshift(nodes[k]);
   return { stops, considered: cands.length };
+}
+
+// ---- stays the traveller asked for -----------------------------------------
+
+/** Lowest planned level at their own charger: it is dependable, so no big buffer. */
+const ownFloor = (s: TripSettings) => s.hardFloorSoc + 5;
+
+function socAfterStay(ctx: Ctx, stay: Stay, soc: number, minutes: number): number {
+  return Math.min(100, soc + ((stay.kw * minutes) / 60 / ctx.vehicle.usableKwh) * 100);
+}
+
+/** When the car leaves a stay it reached at `at`, having set off that day at `dayBegan`. */
+function stayEnds(s: TripSettings, stay: Stay, at: number, dayBegan: number): number {
+  if (!stay.overnight) return at + stay.minutes * MIN;
+  // Arriving after midnight, the night being slept is the one that began yesterday.
+  const pastMidnight = at - dayStartMs(at) < hhmm(s.dayStart) * MIN && dayStartMs(at) > dayStartMs(dayBegan);
+  return dayStartMs(at) + (pastMidnight ? 0 : 864e5) + hhmm(s.dayStart) * MIN;
+}
+
+/** A long stay that runs past midnight rests the driver just as well as a planned night. */
+const isNight = (stay: Stay, from: number, to: number) =>
+  stay.overnight || (to - from >= 360 * MIN && dayStartMs(to) > dayStartMs(from));
+
+function placeStays(ctx: Ctx, stays: PlannedStay[]): Stay[] {
+  const { profile, vehicle: v, settings: s } = ctx;
+  const out = stays.map((p, order): Stay => {
+    const after = profile.findIndex((q) => q.km >= p.km);
+    let idx = after < 0 ? profile.length - 1 : after;
+    if (idx > 0 && p.km - profile[idx - 1].km < profile[idx].km - p.km) idx--;
+    const kw = p.chargerKw;
+    return {
+      order,
+      km: profile[idx].km,
+      idx,
+      kw: kw ? Math.min(kw, v.acMaxKw) * AC_TO_BATTERY : 0,
+      overnight: !!p.overnight,
+      minutes: p.stayMin ?? 0,
+      placed: {
+        charger: {
+          id: `own-${order}`,
+          source: "home",
+          name: p.label,
+          lat: p.lat,
+          lng: p.lng,
+          connectors: kw ? [{ type: "Type2", kw }] : [],
+        },
+        score: { score: 100, kw, reasons: [kw ? "Your own charger" : "A stop you asked for, with no charger"] },
+        km: profile[idx].km,
+        profileIndex: idx,
+        offRouteKm: 0,
+        detourKm: 0,
+        detourMin: 0,
+      },
+    };
+  });
+  // How long a night lasts depends on when the car gets there, which depends
+  // on the plan. Start from a rough timetable; planTrip corrects it afterwards.
+  let clock = parseLocal(s.departAt);
+  let dayBegan = clock;
+  let fromMin = 0;
+  for (const stay of out) {
+    const dayEnd = dayStartMs(clock) + hhmm(s.dayEnd) * MIN;
+    const at = clock + (profile[stay.idx].min - fromMin) * 1.25 * MIN;
+    clock = Math.max(clock, Math.min(at, dayEnd));
+    const leave = stayEnds(s, stay, clock, dayBegan);
+    if (isNight(stay, clock, leave)) dayBegan = leave;
+    stay.minutes = (leave - clock) / MIN;
+    clock = leave;
+    fromMin = profile[stay.idx].min;
+  }
+  return out;
+}
+
+/** Puts the stays that need no charging decision back among the chosen stops. */
+function withPlainStays(stops: Node[], stays: Stay[]): Node[] {
+  const out = [...stops];
+  for (const stay of stays) {
+    if (stay.kw) continue;
+    const at = out.findIndex(
+      (n) => n.km > stay.km || (n.km === stay.km && !!n.stay && n.stay.order > stay.order),
+    );
+    out.splice(at < 0 ? out.length : at, 0, { km: stay.km, idx: stay.idx, stay });
+  }
+  return out;
 }
 
 // ---- itinerary simulation --------------------------------------------------
@@ -285,22 +437,28 @@ function pickBackups(
 
 function simulate(
   ctx: Ctx,
-  stops: PlacedCharger[],
+  stops: Node[],
+  stays: Stay[],
   all: PlacedCharger[],
   limits: Limits,
   labels: { origin: string; destination: string },
-): { events: TripEvent[]; warnings: string[] } {
+): { events: TripEvent[]; warnings: string[]; nights: Map<Stay, number> } {
   const { vehicle: v, settings: s, profile } = ctx;
   const pct = (kwh: number) => (kwh / v.usableKwh) * 100;
   const last = profile.length - 1;
-  const toNode = (p: PlacedCharger): Node => ({ km: p.km, idx: p.profileIndex, placed: p });
-  const destination: Node = { km: profile[last].km, idx: last };
-  const nodes: Node[] = [{ km: 0, idx: 0 }, ...stops.map(toNode), destination];
+  const destination: Node = { km: profile[last].km, idx: last, floor: s.destinationMinSoc };
+  const nodes: Node[] = [{ km: 0, idx: 0 }, ...withPlainStays(stops, stays), destination];
   const events: TripEvent[] = [];
   const warnings: string[] = [];
   let clock = parseLocal(s.departAt);
   let soc = s.startSoc;
   let dayDriveMin = 0;
+  /** When the current day's driving began. */
+  let dayBegan = clock;
+  /** End of the last night halt at a public charger; 0 when there was none. */
+  let haltedUntil = 0;
+  /** Actual length of each night at the traveller's own place, minutes. */
+  const nights = new Map<Stay, number>();
   const eaten = new Set<string>();
   const mealKey = (m: Meal, at: number) => `${dayStartMs(at)}:${m.name}`;
   const windowOf = (m: Meal, at: number) => {
@@ -349,14 +507,16 @@ function simulate(
     }
     breaks.sort((a, b) => a.atMin - b.atMin);
 
-    // Emit drive segments split at the breaks.
+    // Emit drive segments split at the breaks. (A stay can sit right at the
+    // start or the destination, with no drive between them.)
     const startMinOnRoute = profile[from.idx].min;
     const routeMin = profile[to.idx].min - startMinOnRoute;
     let segStartFrac = 0;
     let segSoc = soc;
+    const moves = driveMin > 0;
     const emitDrive = (endFrac: number) => {
       const frac = endFrac - segStartFrac;
-      if (frac <= 0) return;
+      if (frac <= 0 || !moves) return;
       const minutes = driveMin * frac;
       const kwh = legKwh * frac;
       const fromKm = from.km + (to.km - from.km) * segStartFrac;
@@ -418,31 +578,135 @@ function simulate(
       break;
     }
 
-    // Charging stop.
+    /** What it takes to leave here for the next place that can charge. */
+    const ahead = () => {
+      let j = k + 1;
+      // Stays without a charger lie on the way but give nothing.
+      while (nodes[j].stay && !nodes[j].stay!.kw) j++;
+      return {
+        isLast: k + 1 === nodes.length - 1,
+        driveMin: legDriveMin(ctx, to, nodes[k + 1]),
+        required: (nodes[j].floor ?? limits.minArrivalSoc) + pct(legEnergyKwh(ctx, to, nodes[j])),
+      };
+    };
+    /**
+     * A meal, night halt or stay can leave more charge than the plan assumed.
+     * Re-plan the rest of the trip from here so later stops that are no
+     * longer needed drop out. The traveller's own stops always remain.
+     */
+    const replanFrom = (departSoc: number) => {
+      const left = nodes.slice(k + 1).flatMap((x) => x.stay ?? []);
+      const again = solveStops(ctx, all, limits, left, { ...to, soc: departSoc });
+      if (again) nodes.splice(k + 1, nodes.length, ...withPlainStays(again.stops, left), destination);
+    };
+
+    // A stop the traveller asked for.
+    if (to.stay) {
+      const stay = to.stay;
+      const arriveAt = clock;
+      const socIn = soc;
+      const notes: string[] = [];
+      let departAt = stayEnds(s, stay, clock, dayBegan);
+      const night = isNight(stay, arriveAt, departAt);
+      // Recorded before any extension below, so that the next attempt can
+      // charge more on the way instead of waiting here.
+      if (night) nights.set(stay, (departAt - arriveAt) / MIN);
+      let socOut = socAfterStay(ctx, stay, soc, (departAt - clock) / MIN);
+      if (stay.kw) {
+        replanFrom(socOut);
+        const { required } = ahead();
+        if (required > socOut + 0.5) {
+          // A late arrival can make the night too short for the plan. Leaving
+          // later is the one thing that always helps.
+          const target = Math.min(100, required);
+          departAt += ((((target - socOut) / 100) * v.usableKwh) / stay.kw) * 60 * MIN;
+          socOut = target;
+          notes.push(`Stay until ${fmtLocal(departAt).slice(11)}: the next stretch needs ${Math.round(target)}%`);
+        }
+        const listed = stay.placed.score.kw!;
+        if (listed > v.acMaxKw) notes.push(`Your car takes at most ${v.acMaxKw} kW from this kind of charger`);
+        if (socOut < 99.5) notes.push("Plug in as soon as you arrive: the plan counts on the whole stay");
+      } else {
+        notes.push("No charger here: you leave with the charge you arrive with");
+      }
+
+      const taken: string[] = [];
+      for (let day = dayStartMs(arriveAt); day <= departAt; day += 864e5) {
+        for (const m of s.meals) {
+          const w = windowOf(m, day);
+          // Arriving within the window is enough: the meal may run past its end.
+          const start = Math.max(w.from, arriveAt);
+          if (start > w.to || departAt - start < QUICK_MEAL_MIN * MIN) continue;
+          if (eaten.has(mealKey(m, day))) continue;
+          eaten.add(mealKey(m, day));
+          if (!taken.includes(m.name)) taken.push(m.name);
+        }
+      }
+      if (night) {
+        // As at any night halt, nothing is left to eat on the day of arrival.
+        // Someone who arrives after midnight still has that day's meals to come.
+        if (dayStartMs(departAt) > dayStartMs(arriveAt))
+          for (const m of s.meals) eaten.add(mealKey(m, arriveAt));
+        if (stay.overnight && haltedUntil && dayStartMs(haltedUntil) === dayStartMs(arriveAt))
+          warnings.push(
+            `Your night stop at km ${Math.round(stay.km)} is too far for one day, so there is another night halt before it. Leaving earlier may avoid that.`,
+          );
+        dayDriveMin = 0;
+        dayBegan = departAt;
+      } else if (s.overnight) {
+        const next = ahead();
+        const dayEnd = dayStartMs(dayBegan) + hhmm(s.dayEnd) * MIN;
+        const bed = nodes[k + 1].stay ? OWN_BED_GRACE_MIN : next.isLast ? 75 : 15;
+        if (departAt + next.driveMin * MIN > dayEnd + bed * MIN)
+          warnings.push(
+            `After your stop at km ${Math.round(stay.km)} you would be driving late: you leave at ${fmtLocal(departAt).slice(11)}. Consider staying the night there.`,
+          );
+      }
+
+      events.push({
+        type: "charge",
+        own: true,
+        placed: stay.placed,
+        arriveAt: fmtLocal(arriveAt),
+        departAt: fmtLocal(departAt),
+        socIn,
+        socOut,
+        kwh: ((socOut - socIn) / 100) * v.usableKwh,
+        chargeMin: stay.kw ? ((((socOut - socIn) / 100) * v.usableKwh) / stay.kw) * 60 : 0,
+        dwellMin: (departAt - arriveAt) / MIN,
+        meal: taken.length ? taken.join(" and ") : undefined,
+        overnight: night || undefined,
+        backups: [],
+        notes,
+      });
+      clock = departAt;
+      soc = socOut;
+      continue;
+    }
+
+    // Public charging stop.
     const stop = to.placed!;
     const kw = stationKw(stop);
     const notes: string[] = [];
     const socIn = soc;
     const arriveAt = clock;
-    /** What the leg after this stop demands, given the current plan. */
-    const ahead = () => {
-      const next = nodes[k + 1];
-      const isLast = k + 1 === nodes.length - 1;
-      const floor = isLast ? s.destinationMinSoc : limits.minArrivalSoc;
-      return {
-        isLast,
-        driveMin: legDriveMin(ctx, to, next),
-        required: floor + pct(legEnergyKwh(ctx, to, next)),
-      };
-    };
-    /**
-     * A meal or night halt can leave more charge than the plan assumed.
-     * Re-plan the rest of the trip from here so later stops that are no
-     * longer needed drop out.
-     */
-    const replanFrom = (departSoc: number) => {
-      const again = solveStops(ctx, all, limits, { ...to, soc: departSoc });
-      if (again) nodes.splice(k + 1, nodes.length, ...again.stops.map(toNode), destination);
+    /** True when the traveller's own bed for tonight is close enough to push on to. */
+    const ownBedAhead = (leaveAt: number, dayEnd: number) => {
+      let t = leaveAt;
+      let driven = dayDriveMin;
+      for (let j = k + 1; j < nodes.length; j++) {
+        const leg = legDriveMin(ctx, nodes[j - 1], nodes[j]);
+        t += leg * MIN;
+        driven += leg;
+        const stay = nodes[j].stay;
+        const leave = stay ? stayEnds(s, stay, t, dayBegan) : t + TYPICAL_STOP_MIN * MIN;
+        if (stay && isNight(stay, t, leave))
+          return (
+            t <= dayEnd + OWN_BED_GRACE_MIN * MIN && driven <= s.maxDriveHoursPerDay * 60 + OWN_BED_GRACE_MIN
+          );
+        t = leave;
+      }
+      return false;
     };
 
     let next = ahead();
@@ -489,7 +753,8 @@ function simulate(
       const tooLong = dayDriveMin + next.driveMin > s.maxDriveHoursPerDay * 60 + grace;
       // After midnight the "day" being closed is the previous one.
       const pastMidnight = clock - dayStartMs(clock) < hhmm(s.dayStart) * MIN;
-      if (tooLate || tooLong || pastMidnight) {
+      const tonightEnds = pastMidnight ? dayEnd - 864e5 : dayEnd;
+      if ((tooLate || tooLong || pastMidnight) && !ownBedAhead(departAt, tonightEnds)) {
         overnight = true;
         // No hurry at a night halt: fill up so the morning starts strong.
         const full = Math.max(limits.maxChargeSoc, 90);
@@ -505,6 +770,8 @@ function simulate(
         departAt = Math.max(resume, clock + (chargeMin + STOP_OVERHEAD_MIN) * MIN);
         dwell = (departAt - clock) / MIN;
         dayDriveMin = 0;
+        dayBegan = departAt;
+        haltedUntil = departAt;
         for (const m of s.meals) eaten.add(mealKey(m, clock));
         notes.push(
           `Night halt. Charge to ${Math.round(target)}% on arrival (${Math.round(chargeMin)} min), then free the bay and find a hotel nearby`,
@@ -523,6 +790,8 @@ function simulate(
       );
     if (stop.score.kw === undefined)
       notes.push(`Power not listed: time assumes ${UNKNOWN_KW} kW`);
+    else if (stop.score.kwEstimated)
+      notes.push(`Power not listed: time assumes ${stop.score.kw} kW, typical for this network`);
     if (target > limits.maxChargeSoc + 0.5 && !mealName && !overnight)
       notes.push(`Needs ${Math.round(target)}% to reach the next stop safely`);
 
@@ -544,7 +813,7 @@ function simulate(
     clock = departAt;
     soc = target;
   }
-  return { events, warnings };
+  return { events, warnings, nights };
 }
 
 // ---- public entry point ----------------------------------------------------
@@ -556,6 +825,10 @@ export interface PlanInput {
   vehicle: Vehicle;
   settings: TripSettings;
   labels: { origin: string; destination: string };
+  /** Stops the traveller asked for, in route order. The plan always includes them. */
+  stays?: PlannedStay[];
+  /** They can charge where they are going, so a missing public charger there is no problem. */
+  chargeAtDestination?: boolean;
   now?: Date;
 }
 
@@ -569,6 +842,7 @@ export function planTrip(input: PlanInput): TripPlan {
     avgWhPerKm: (total.kwh * 1000) / Math.max(1, total.km),
   };
   const placed = placeChargers(profile, input.chargers, v, input.now);
+  const stays = placeStays(ctx, input.stays ?? []);
 
   // Try the user's limits first, then loosen one thing at a time.
   const limits: Limits = {
@@ -602,7 +876,7 @@ export function planTrip(input: PlanInput): TripPlan {
     Object.assign(limits, change);
     if (label && JSON.stringify(limits) === before) continue;
     if (label) relaxed.push(label);
-    solved = solveStops(ctx, placed, limits);
+    solved = solveStops(ctx, placed, limits, stays);
     if (solved) break;
   }
 
@@ -616,7 +890,7 @@ export function planTrip(input: PlanInput): TripPlan {
       ...base,
       feasible: false,
       events: [],
-      warnings: [describeGap(ctx, placed, limits)],
+      warnings: [describeGap(ctx, placed, limits, stays)],
       candidatesConsidered: placed.filter((p) => usable(p, limits)).length,
       summary: {
         distanceKm: total.km,
@@ -636,23 +910,44 @@ export function planTrip(input: PlanInput): TripPlan {
     };
   }
 
-  const { events, warnings } = simulate(ctx, solved.stops, placed, limits, input.labels);
-  const arrive = events[events.length - 1] as Extract<TripEvent, { type: "arrive" }>;
+  let sim = simulate(ctx, solved.stops, stays, placed, limits, input.labels);
+  const arrivalOf = (events: TripEvent[]) => events[events.length - 1] as Extract<TripEvent, { type: "arrive" }>;
+  // The stops were chosen with a guess at how long each night lasts. Choose
+  // again with the real lengths, and keep the result if it is no slower.
+  for (let pass = 0; pass < 2; pass++) {
+    const off = [...sim.nights].filter(([stay, min]) => stay.kw && Math.abs(stay.minutes - min) > 10);
+    if (!off.length) break;
+    for (const [stay, min] of off) stay.minutes = min;
+    const again = solveStops(ctx, placed, limits, stays);
+    if (!again) break;
+    const next = simulate(ctx, again.stops, stays, placed, limits, input.labels);
+    if (arrivalOf(next.events).at > arrivalOf(sim.events).at) break;
+    sim = next;
+  }
+  const { events, warnings } = sim;
+  const arrive = arrivalOf(events);
   const charges = events.filter(
     (e): e is Extract<TripEvent, { type: "charge" }> => e.type === "charge",
   );
   const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
   const driveMin = sum(events.map((e) => (e.type === "drive" ? e.driveMin : 0)));
-  const breakMin = sum(events.map((e) => (e.type === "break" ? e.minutes : 0)));
-  const overnightMin = sum(
-    charges.map((c) => (c.overnight ? c.dwellMin - c.chargeMin - STOP_OVERHEAD_MIN : 0)),
+  // Time at their own place is time they wanted to spend there, not time lost
+  // to charging, so it counts as a night or a break.
+  const publicStops = charges.filter((c) => !c.own);
+  const ownStops = charges.filter((c) => c.own);
+  const publicNightMin = sum(
+    publicStops.map((c) => (c.overnight ? c.dwellMin - c.chargeMin - STOP_OVERHEAD_MIN : 0)),
   );
-  const chargeMin = sum(charges.map((c) => c.dwellMin)) - overnightMin;
+  const chargeMin = sum(publicStops.map((c) => c.dwellMin)) - publicNightMin;
+  const overnightMin = publicNightMin + sum(ownStops.map((c) => (c.overnight ? c.dwellMin : 0)));
+  const breakMin =
+    sum(events.map((e) => (e.type === "break" ? e.minutes : 0))) +
+    sum(ownStops.map((c) => (c.overnight ? 0 : c.dwellMin)));
 
   const nearDest = placed.filter(
     (p) => haversineKm(p.charger, total) <= 15 && p.score.score >= 45,
   ).length;
-  if (nearDest === 0)
+  if (nearDest === 0 && !input.chargeAtDestination)
     warnings.push(
       `No dependable charger found within 15 km of the destination. You arrive with ${Math.round(arrive.soc)}% (about ${Math.round((arrive.soc / 100) * rangeKm)} km).`,
     );
@@ -672,11 +967,11 @@ export function planTrip(input: PlanInput): TripPlan {
       totalMin: (parseLocal(arrive.at) - parseLocal(s.departAt)) / MIN,
       kwh: sum(events.map((e) => (e.type === "drive" ? e.kwh : 0))),
       avgWhPerKm: ctx.avgWhPerKm,
-      chargeStops: charges.length,
+      chargeStops: charges.filter((c) => c.placed.score.kw !== undefined || !c.own).length,
       arrivalSoc: arrive.soc,
       arriveAt: arrive.at,
-      avgChargerScore: charges.length
-        ? sum(charges.map((c) => c.placed.score.score)) / charges.length
+      avgChargerScore: publicStops.length
+        ? sum(publicStops.map((c) => c.placed.score.score)) / publicStops.length
         : 0,
       rangeKm,
     },
@@ -684,31 +979,47 @@ export function planTrip(input: PlanInput): TripPlan {
 }
 
 /** Explains where the chain of chargers breaks when no plan exists. */
-function describeGap(ctx: Ctx, placed: PlacedCharger[], limits: Limits): string {
-  const cands = placed.filter((p) => usable(p, limits));
+function describeGap(ctx: Ctx, placed: PlacedCharger[], limits: Limits, stays: Stay[]): string {
   const { profile, vehicle: v, settings: s } = ctx;
   const end = profile[profile.length - 1];
-  const reachKwh = (soc: number) => ((soc - limits.minArrivalSoc) / 100) * v.usableKwh;
+  const stops = placed.filter((p) => usable(p, limits)).map((p) => ({ km: p.km, kwh: profile[p.profileIndex].kwh }));
+  const spend = (soc: number) => (soc / 100) * v.usableKwh;
   let posKwh = 0;
   let posKm = 0;
-  let budget = reachKwh(s.startSoc);
-  for (;;) {
-    if (end.kwh - posKwh <= budget + ((limits.minArrivalSoc - s.destinationMinSoc) / 100) * v.usableKwh)
-      break;
-    const reachable = cands.filter((c) => {
-      const k = profile[c.profileIndex].kwh;
-      return k > posKwh && k - posKwh <= budget;
-    });
-    if (reachable.length === 0) {
-      const nextC = cands.find((c) => profile[c.profileIndex].kwh > posKwh);
-      return nextC
-        ? `No usable charger between km ${Math.round(posKm)} and km ${Math.round(nextC.km)}: that gap needs more charge than the plan allows.`
-        : `No usable charger after km ${Math.round(posKm)}, and the destination (km ${Math.round(end.km)}) is out of range from there.`;
+  let soc = s.startSoc;
+  // Check each section between the traveller's own chargers in turn.
+  const sections = [
+    ...stays
+      .filter((x) => x.kw)
+      .map((x) => ({
+        km: x.km,
+        kwh: profile[x.idx].kwh,
+        floor: ownFloor(s),
+        name: "your stop",
+        // The best case: they get there as full as the plan allows.
+        leave: socAfterStay(ctx, x, limits.maxChargeSoc, x.minutes),
+      })),
+    { km: end.km, kwh: end.kwh, floor: s.destinationMinSoc, name: "the destination", leave: 0 },
+  ];
+  for (const to of sections) {
+    while (to.kwh - posKwh > spend(soc - to.floor)) {
+      const reachable = stops.filter(
+        (c) => c.kwh > posKwh && c.km <= to.km && c.kwh - posKwh <= spend(soc - limits.minArrivalSoc),
+      );
+      if (reachable.length === 0) {
+        const nextC = stops.find((c) => c.kwh > posKwh && c.km <= to.km);
+        return nextC
+          ? `No usable charger between km ${Math.round(posKm)} and km ${Math.round(nextC.km)}: that gap needs more charge than the plan allows.`
+          : `No usable charger after km ${Math.round(posKm)}, and ${to.name} (km ${Math.round(to.km)}) is out of range from there.`;
+      }
+      const far = reachable[reachable.length - 1];
+      posKwh = far.kwh;
+      posKm = far.km;
+      soc = limits.maxChargeSoc;
     }
-    const far = reachable[reachable.length - 1];
-    posKwh = profile[far.profileIndex].kwh;
-    posKm = far.km;
-    budget = reachKwh(limits.maxChargeSoc);
+    posKwh = to.kwh;
+    posKm = to.km;
+    soc = to.leave;
   }
   return "No chain of chargers satisfies the limits for this route.";
 }

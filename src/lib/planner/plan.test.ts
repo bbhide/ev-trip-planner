@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { getVehicle } from "../vehicles/catalog";
+import { buildAdvice } from "./advice";
 import { carPowerKw, chargeMinutes, socAfterMinutes } from "./charging";
 import { DEFAULT_SETTINGS } from "./defaults";
 import {
@@ -11,7 +12,7 @@ import {
 import { decodePolyline, encodePolyline, haversineKm } from "./geo";
 import { planTrip } from "./plan";
 import { scoreCharger } from "./scoring";
-import type { Charger, LatLng, RouteData, TripEvent, TripSettings } from "./types";
+import type { Charger, LatLng, PlannedStay, RouteData, TripEvent, TripSettings } from "./types";
 
 const xev = getVehicle("mahindra-xev9s-79")!;
 const NOW = new Date("2026-12-02T00:00:00Z");
@@ -42,7 +43,21 @@ function chargerAt(km: number, over: Partial<Charger> = {}): Charger {
   };
 }
 
-function run(km: number, chargers: Charger[], over: Partial<TripSettings> = {}) {
+/** A place on the straight route where the traveller stops. */
+const stayAt = (km: number, over: Partial<PlannedStay>): PlannedStay => ({
+  km,
+  lat: 19 + km / 111.195,
+  lng: 73,
+  label: "Village house, Dahanu, Maharashtra, India",
+  ...over,
+});
+
+function run(
+  km: number,
+  chargers: Charger[],
+  over: Partial<TripSettings> = {},
+  extra: { stays?: PlannedStay[]; chargeAtDestination?: boolean } = {},
+) {
   const settings = { ...DEFAULT_SETTINGS, departAt: "2026-12-05T06:00", ...over };
   const route = straightRoute(km);
   const profile = buildProfile(route, xev, settings);
@@ -54,7 +69,39 @@ function run(km: number, chargers: Charger[], over: Partial<TripSettings> = {}) 
     settings,
     labels: { origin: "A", destination: "B" },
     now: NOW,
+    ...extra,
   });
+}
+
+/** Checks that every event starts with the charge and time the last one ended with. */
+function expectContinuous(events: TripEvent[]) {
+  let soc = NaN;
+  let t = 0;
+  const at = (iso: string) => new Date(`${iso}:00Z`).getTime() / 60_000;
+  // Times are printed in whole minutes, so allow for rounding.
+  const sameTime = (iso: string) => expect(Math.abs(at(iso) - t)).toBeLessThanOrEqual(1);
+  for (const e of events) {
+    if (e.type === "depart") {
+      soc = e.soc;
+      t = at(e.at);
+    } else if (e.type === "drive") {
+      expect(e.socStart).toBeCloseTo(soc, 5);
+      sameTime(e.startAt);
+      soc = e.socEnd;
+      t = at(e.endAt);
+    } else if (e.type === "break") {
+      sameTime(e.at);
+      t = at(e.at) + e.minutes;
+    } else if (e.type === "charge") {
+      expect(e.socIn).toBeCloseTo(soc, 5);
+      sameTime(e.arriveAt);
+      soc = e.socOut;
+      t = at(e.departAt);
+    } else {
+      expect(e.soc).toBeCloseTo(soc, 5);
+      sameTime(e.at);
+    }
+  }
 }
 
 const charges = (events: TripEvent[]) =>
@@ -242,5 +289,149 @@ describe("trip planning", () => {
     const plan = run(900, [chargerAt(100)]);
     expect(plan.feasible).toBe(false);
     expect(plan.warnings[0]).toMatch(/No usable charger/);
+  });
+});
+
+describe("the traveller's own stops", () => {
+  const every50 = Array.from({ length: 23 }, (_, i) => chargerAt((i + 1) * 50));
+  const publicStops = (events: TripEvent[]) => charges(events).filter((c) => !c.own);
+  const ownStops = (events: TripEvent[]) => charges(events).filter((c) => c.own);
+  const sum = (s: ReturnType<typeof run>["summary"]) => s.driveMin + s.chargeMin + s.breakMin + s.overnightMin;
+
+  it("charges during a stay and drops the public stop it replaces", () => {
+    const without = run(320, every50, { startSoc: 70, maxStintMin: 300 });
+    expect(publicStops(without.events)).toHaveLength(1);
+    const plan = run(320, every50, { startSoc: 70, maxStintMin: 300 }, { stays: [stayAt(160, { chargerKw: 7.2, stayMin: 300 })] });
+    expect(plan.relaxed).toEqual([]);
+    expect(publicStops(plan.events)).toHaveLength(0);
+    const [stay] = ownStops(plan.events);
+    expect(stay.placed.charger).toMatchObject({ source: "home", connectors: [{ type: "Type2", kw: 7.2 }] });
+    expect(stay.placed.score.kw).toBe(7.2);
+    expect(stay.socOut - stay.socIn).toBeCloseTo(((7.2 * 0.9 * 5) / xev.usableKwh) * 100, 5);
+    expect(stay.kwh).toBeCloseTo(7.2 * 0.9 * 5, 5);
+    expect(stay.dwellMin).toBeCloseTo(300, 5);
+    expect(stay.meal).toBe("Breakfast and Lunch");
+    expect(stay.backups).toEqual([]);
+    expect(plan.warnings.join(" ")).not.toMatch(/Village|backup|weak link/);
+    expectContinuous(plan.events);
+    expect(sum(plan.summary)).toBeCloseTo(plan.summary.totalMin, -1);
+  });
+
+  it("limits the power to what the car accepts and stops at full", () => {
+    const [stay] = ownStops(run(300, every50, {}, { stays: [stayAt(100, { chargerKw: 22, stayMin: 720 })] }).events);
+    expect(stay.socOut).toBe(100);
+    expect(stay.kwh / (stay.chargeMin / 60)).toBeCloseTo(xev.acMaxKw * 0.9, 5);
+  });
+
+  it("charges more on the way when a short stay cannot cover the next section", () => {
+    // No public charger for 250 km after the stay, and an hour adds little.
+    const chargers = every50.filter((c) => !["c300", "c350", "c400", "c450", "c500"].includes(c.id));
+    const plan = run(800, chargers, {}, { stays: [stayAt(290, { chargerKw: 3, stayMin: 60 })] });
+    expect(plan.feasible).toBe(true);
+    const all = charges(plan.events);
+    const i = all.findIndex((c) => c.own);
+    expect(i).toBeGreaterThan(0);
+    expect(all[i].socIn).toBeGreaterThan(50);
+    expect(all[i + 1].socIn).toBeGreaterThanOrEqual(plan.relaxed.length ? 11.5 : 29.5);
+    expectContinuous(plan.events);
+  });
+
+  it("sleeps at an overnight stay, leaves at the day start, and adds no other halt", () => {
+    expect(charges(run(1100, every50).events).some((c) => c.overnight)).toBe(true);
+    const plan = run(1100, every50, {}, { stays: [stayAt(620, { chargerKw: 7.2, overnight: true, stayMin: 30 })] });
+    const nights = charges(plan.events).filter((c) => c.overnight);
+    expect(nights).toHaveLength(1);
+    expect(nights[0].own).toBe(true);
+    expect(nights[0].departAt).toBe("2026-12-06T06:00");
+    expect(nights[0].socIn).toBeGreaterThanOrEqual(14.5);
+    expect(nights[0].socOut).toBeGreaterThan(nights[0].socIn + 50);
+    expectContinuous(plan.events);
+    expect(sum(plan.summary)).toBeCloseTo(plan.summary.totalMin, -1);
+  });
+
+  it("drives a little past the usual day end to reach its own bed", () => {
+    // Find the public halt first, then offer a bed an hour and a half beyond it.
+    const halt = charges(run(1100, every50).events).find((c) => c.overnight)!;
+    const plan = run(1100, every50, {}, { stays: [stayAt(halt.placed.km + 90, { overnight: true })] });
+    const nights = charges(plan.events).filter((c) => c.overnight);
+    expect(nights.map((c) => c.own)).toEqual([true]);
+  });
+
+  it("says so when the overnight stop cannot be reached the same day", () => {
+    const plan = run(1200, every50, {}, { stays: [stayAt(1100, { chargerKw: 7.2, overnight: true })] });
+    expect(charges(plan.events).filter((c) => c.overnight)).toHaveLength(2);
+    expect(plan.warnings.join(" ")).toMatch(/too far for one day/);
+  });
+
+  it("adds only time for a stay without a charger", () => {
+    const without = run(400, every50);
+    const plan = run(400, every50, {}, { stays: [stayAt(210, { stayMin: 60 })] });
+    const [stay] = ownStops(plan.events);
+    expect(stay).toMatchObject({ kwh: 0, chargeMin: 0, own: true });
+    expect(stay.socOut).toBe(stay.socIn);
+    expect(stay.placed.score.kw).toBeUndefined();
+    expect(stay.notes[0]).toMatch(/No charger here/);
+    expect(publicStops(plan.events).map((c) => c.placed.charger.id)).toEqual(
+      publicStops(without.events).map((c) => c.placed.charger.id),
+    );
+    expect(plan.summary.chargeStops).toBe(without.summary.chargeStops);
+    expect(plan.summary.kwh).toBeCloseTo(without.summary.kwh, 5);
+    expect(plan.summary.arrivalSoc).toBeGreaterThanOrEqual(29.5);
+    expect(plan.summary.totalMin).toBeGreaterThan(without.summary.totalMin);
+    expectContinuous(plan.events);
+  });
+
+  it("keeps the public buffer across a stay without a charger", () => {
+    for (const km of [180, 260, 330, 420]) {
+      const plan = run(900, every50, {}, { stays: [stayAt(km, { stayMin: 45 })] });
+      expect(plan.relaxed).toEqual([]);
+      for (const c of publicStops(plan.events)) expect(c.socIn).toBeGreaterThanOrEqual(29.5);
+      expect(ownStops(plan.events)).toHaveLength(1);
+      expectContinuous(plan.events);
+    }
+  });
+
+  it("keeps several stops in order, including at the very start and end", () => {
+    const stays = [
+      stayAt(0, { stayMin: 30 }),
+      stayAt(200, { chargerKw: 3, stayMin: 90 }),
+      stayAt(200, { stayMin: 20 }),
+      stayAt(700, { chargerKw: 11, overnight: true }),
+      stayAt(1000, { chargerKw: 3, stayMin: 45 }),
+    ];
+    const plan = run(1000, every50, {}, { stays });
+    expect(ownStops(plan.events).map((c) => c.placed.charger.id)).toEqual(["own-0", "own-1", "own-2", "own-3", "own-4"]);
+    expect(plan.events.every((e) => e.type !== "drive" || e.driveMin > 0)).toBe(true);
+    expectContinuous(plan.events);
+  });
+
+  it("keeps fixed stops when limits are loosened, and explains a gap", () => {
+    const sparse = [chargerAt(230), chargerAt(480), chargerAt(730)];
+    const plan = run(950, sparse, {}, { stays: [stayAt(600, { chargerKw: 3, stayMin: 60 })] });
+    expect(plan.feasible).toBe(true);
+    expect(plan.relaxed.length).toBeGreaterThan(0);
+    expect(ownStops(plan.events)).toHaveLength(1);
+    const stuck = run(900, [], {}, { stays: [stayAt(200, { chargerKw: 3, stayMin: 60 })] });
+    expect(stuck.feasible).toBe(false);
+    expect(stuck.warnings[0]).toMatch(/after km 200/);
+  });
+
+  it("does not ask for a public charger where the traveller can charge on arrival", () => {
+    const far = every50.filter((c) => c.id !== "c400");
+    const over = { destinationMinSoc: 15 };
+    expect(run(400, far).warnings.join(" ")).toMatch(/of the destination/);
+    const plan = run(400, far, over, { chargeAtDestination: true });
+    expect(plan.warnings).toEqual([]);
+    expect(plan.summary.arrivalSoc).toBeGreaterThanOrEqual(14.5);
+    expect(plan.summary.arrivalSoc).toBeLessThan(30);
+  });
+
+  it("gives driving guidance to and from the stay", () => {
+    const settings = { ...DEFAULT_SETTINGS, departAt: "2026-12-05T06:00" };
+    const plan = run(320, every50, { startSoc: 70, maxStintMin: 300 }, { stays: [stayAt(160, { chargerKw: 7.2, stayMin: 300 })] });
+    const profile = buildProfile(straightRoute(320), xev, settings);
+    const { legs } = buildAdvice({ plan, profile, slower: profile, faster: profile, vehicle: xev, settings });
+    expect(legs.map((l) => [l.from, l.to])).toEqual([["A", "Village house"], ["Village house", "B"]]);
+    expect(JSON.stringify(legs)).not.toMatch(/no backup/);
   });
 });

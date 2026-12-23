@@ -85,6 +85,25 @@ export function buildAdvice(input: AdviceInput): Advice {
   const pct = (kwh: number) => (kwh / v.usableKwh) * 100;
   const legs: LegAdvice[] = [];
 
+  /**
+   * The charge a stretch has to arrive with. At a public charger or the end
+   * that is the traveller's buffer. At one of their own stops it is whatever
+   * the road after it needs, less what the stay can still add.
+   */
+  const floorAt = (i: number): number => {
+    const e = plan.events[i];
+    if (e.type === "arrive") return s.destinationMinSoc;
+    if (e.type !== "charge" || !e.own) return s.minArrivalSoc;
+    const n = plan.events.findIndex((x, j) => j > i && (x.type === "charge" || x.type === "arrive"));
+    const next = plan.events[n];
+    const nextIn = next.type === "charge" ? next.socIn : next.type === "arrive" ? next.soc : 0;
+    const needed = floorAt(n) + e.socOut - nextIn;
+    if (e.placed.score.kw === undefined) return Math.max(s.hardFloorSoc, needed);
+    // A battery that filled up early had time to take on more than it did.
+    const could = e.chargeMin > 0 ? ((e.socOut - e.socIn) * e.dwellMin) / e.chargeMin : 100;
+    return Math.max(s.hardFloorSoc + 5, needed - could);
+  };
+
   // A stretch runs from one departure (start or charger) to the next arrival.
   let from = "";
   let fromKm = 0;
@@ -98,13 +117,18 @@ export function buildAdvice(input: AdviceInput): Advice {
     } else if (e.type === "drive" && first < 0) {
       first = i;
       startAt = e.startAt;
+    } else if (e.type === "charge" && first < 0) {
+      // No drive before it: the stop is right where the car already was.
+      from = e.own ? shortName(e.placed.charger.name) : e.placed.charger.name;
     } else if ((e.type === "charge" || e.type === "arrive") && first >= 0) {
       const isEnd = e.type === "arrive";
+      const own = !isEnd && !!e.own;
       const toKm = isEnd ? plan.summary.distanceKm : e.placed.km;
-      const to = isEnd ? shortName(e.label) : e.placed.charger.name;
+      const to = isEnd ? shortName(e.label) : own ? shortName(e.placed.charger.name) : e.placed.charger.name;
       const arriveSoc = isEnd ? e.soc : e.socIn;
       const endAt = isEnd ? e.at : e.arriveAt;
-      const floor = isEnd ? s.destinationMinSoc : s.minArrivalSoc;
+      const floor = floorAt(i);
+      const goal = own ? `the ${Math.round(floor)}% you need there` : `your ${floor}% buffer`;
       const a = indexAtKm(profile, fromKm);
       const b = indexAtKm(profile, toKm);
       const used = profile[b].kwh - profile[a].kwh;
@@ -118,13 +142,13 @@ export function buildAdvice(input: AdviceInput): Advice {
       let headline: string;
       if (margin < 4) {
         pace = "ease";
-        headline = `Hold ${s.cruiseKmh} km/h or less: you arrive with ${Math.round(arriveSoc)}%, right on your ${floor}% buffer.`;
+        headline = `Hold ${s.cruiseKmh} km/h or less: you arrive with ${Math.round(arriveSoc)}%, right on ${goal}.`;
         notes.push(
           `Easing to ${s.cruiseKmh - 10} km/h on the open stretches adds about ${Math.max(1, Math.round(gain))}% on arrival.`,
         );
       } else if (margin - cost >= 8) {
         pace = "spare";
-        headline = `Charge to spare: you arrive with ${Math.round(arriveSoc)}%, ${Math.round(margin)}% above your buffer.`;
+        headline = `Charge to spare: you arrive with ${Math.round(arriveSoc)}%, ${Math.round(margin)}% above ${own ? "what you need there" : "your buffer"}.`;
         notes.push(
           `Cruising at ${s.cruiseKmh + 10} km/h would still leave about ${Math.round(arriveSoc - cost)}%.`,
         );
@@ -160,7 +184,7 @@ export function buildAdvice(input: AdviceInput): Advice {
       else if (startH >= 7.5 && startH < 10.5 && fromKm < 5)
         notes.push("Leaving in the morning rush: the first 20 to 30 km out of the city will be slower than the rest.");
 
-      if (!isEnd && (e as Stop).backups.length === 0)
+      if (!isEnd && !own && (e as Stop).backups.length === 0)
         notes.push(`${to} has no backup charger within reach. Check it in the operator app before you leave ${from}.`);
 
       legs.push({
@@ -217,7 +241,7 @@ export function buildAdvice(input: AdviceInput): Advice {
     "Towns, toll plazas and flyover construction are where time goes. Keep FASTag balance topped up and use the tagged lanes.",
     "Charging bays at popular food stops fill up from about noon to 2 pm and again after 7 pm. Arriving a little before the meal rush usually means no queue.",
   ];
-  if (plan.events.some((e) => e.type === "charge" && e.overnight))
+  if (plan.events.some((e) => e.type === "charge" && e.overnight && !e.own))
     traffic.push("At the night halt, charge when you arrive, not in the morning: bays are free late in the evening and you leave with a full plan.");
   for (const note of input.weather?.notes ?? []) traffic.push(note);
 

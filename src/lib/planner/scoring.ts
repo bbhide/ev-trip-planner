@@ -21,6 +21,35 @@ const OPERATOR_PRIOR: [RegExp, number, string][] = [
   [/iocl|indian\s?oil/i, -4, "IndianOil"],
 ];
 
+/**
+ * Power to assume when a source names the network but not the power, which
+ * is every Google result in India. Each figure is the lower quartile of what
+ * that network's stations showed in a hand-collected list of 213 chargers on
+ * NH 48 (December 2026), so it leans towards longer charging stops. The first
+ * match wins: a "ChargeZone x TATA.ev MegaCharger" is a MegaCharger.
+ */
+const NETWORK_KW: [RegExp, number, string][] = [
+  [/mega\s?charger/i, 120, "TATA.ev MegaCharger"],
+  [/charge\s?jet/i, 120, "ChargeJet"],
+  [/charge\s?zone/i, 60, "ChargeZone"],
+  [/jio[\s-]?bp/i, 60, "Jio-bp"],
+  [/glida|fortum/i, 60, "GLIDA"],
+  [/xobolt/i, 60, "Xobolt"],
+  [/eco\s?plug/i, 60, "EcoPlug"],
+  [/statiq/i, 30, "Statiq"],
+  [/adani/i, 30, "Adani"],
+  [/tata\s?power|ez\s?charge/i, 30, "Tata Power"],
+  [/bpcl|bharat petroleum/i, 30, "BPCL"],
+  [/hpcl|hp\s?e-?charge|hindustan petroleum/i, 30, "HPCL"],
+];
+
+/** The usual fast-charging power on a station's network, when we know the network. */
+export function typicalNetworkKw(charger: Charger): { kw: number; label: string } | undefined {
+  const identity = `${charger.operator ?? ""} ${charger.name}`;
+  for (const [re, kw, label] of NETWORK_KW) if (re.test(identity)) return { kw, label };
+  return undefined;
+}
+
 const BROKEN =
   /not working|non[\s-]?functional|out of (order|service)|doesn'?t work|does not work|didn'?t work|no power|offline|faulty|under maintenance|shut ?down|removed|permanently closed|not operational|dead|defunct/i;
 const WORKING =
@@ -66,10 +95,17 @@ export function scoreCharger(
     if (Math.abs(pts) >= 2) reasons.push([pts, why]);
   };
 
-  const { kw, stalls, known } = bestDcKw(charger, connector);
-  if (!known) add(-8, "Connector details not listed");
-  else if (kw === undefined && charger.connectors.every((c) => c.type !== connector))
-    add(-40, `No ${connector} plug listed`);
+  const listed = bestDcKw(charger, connector);
+  const { stalls, known } = listed;
+  const missesPlug = known && listed.kw === undefined && charger.connectors.every((c) => c.type !== connector);
+  // No power from the source: fall back on what the network usually installs.
+  const typical = listed.kw === undefined && !missesPlug ? typicalNetworkKw(charger) : undefined;
+  const kw = listed.kw ?? typical?.kw;
+  if (typical)
+    // About half the credit a listed figure earns: it is a guess about this site.
+    add(typical.kw >= 100 ? 6 : typical.kw >= 60 ? 3 : -4, `About ${typical.kw} kW, typical for ${typical.label} (not listed)`);
+  else if (!known) add(-8, "Connector details not listed");
+  else if (missesPlug) add(-40, `No ${connector} plug listed`);
   else if (kw === undefined) add(-5, "Power not listed");
   else if (kw >= 150) add(14, `${kw} kW ultra-fast`);
   else if (kw >= 100) add(12, `${kw} kW fast`);
@@ -147,6 +183,7 @@ export function scoreCharger(
   return {
     score: Math.round(Math.min(100, Math.max(0, score))),
     kw,
+    kwEstimated: typical ? true : undefined,
     stalls,
     reasons: reasons.map((r) => r[1]),
     lastReviewDays,

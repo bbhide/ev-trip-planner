@@ -1,3 +1,4 @@
+import { deleteCarPhoto, findCarPhoto } from "./car-photos";
 import { db } from "./db";
 import { calibrationFromObservedRange } from "./planner/energy";
 import { DEFAULT_BRIEF, normaliseBrief, type TripBrief } from "./planner/brief";
@@ -14,6 +15,8 @@ export interface GarageCar {
   vehicle: Vehicle;
   /** Consumption multiplier derived from the owner's observed range. */
   calibration: number;
+  /** The owner has uploaded a photo of this car. */
+  hasPhoto: boolean;
 }
 
 interface Row {
@@ -43,6 +46,7 @@ export function listGarage(userId: number): GarageCar[] {
       calibration: r.observed_range_km
         ? calibrationFromObservedRange(vehicle, r.observed_range_km, r.observed_speed_kmh ?? 90)
         : 1,
+      hasPhoto: findCarPhoto(r.id) !== null,
     };
   });
 }
@@ -52,7 +56,7 @@ export function addCar(
   car: { vehicleId: string; nickname?: string; observedRangeKm?: number; observedSpeedKmh?: number },
 ): void {
   const first = !db().prepare("SELECT 1 FROM garage WHERE user_id = ?").get(userId);
-  db()
+  const { lastInsertRowid } = db()
     .prepare(
       `INSERT INTO garage (user_id, vehicle_id, nickname, observed_range_km, observed_speed_kmh, is_default)
        VALUES (?, ?, ?, ?, ?, ?)`,
@@ -65,6 +69,8 @@ export function addCar(
       car.observedSpeedKmh ?? null,
       first ? 1 : 0,
     );
+  // Ids can be reused, so make sure no earlier car's photo is waiting.
+  deleteCarPhoto(Number(lastInsertRowid));
 }
 
 export function setDefaultCar(userId: number, id: number): void {
@@ -76,7 +82,8 @@ export function setDefaultCar(userId: number, id: number): void {
 }
 
 export function removeCar(userId: number, id: number): void {
-  db().prepare("DELETE FROM garage WHERE user_id = ? AND id = ?").run(userId, id);
+  const { changes } = db().prepare("DELETE FROM garage WHERE user_id = ? AND id = ?").run(userId, id);
+  if (changes) deleteCarPhoto(id);
   const anyDefault = db().prepare("SELECT 1 FROM garage WHERE user_id = ? AND is_default = 1").get(userId);
   if (!anyDefault) {
     db()

@@ -129,7 +129,7 @@ h3 {
   height: calc(var(--tab-h) + var(--safe-b));
   padding-bottom: var(--safe-b);
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   background: var(--paint);
   border-top: 1px solid var(--line);
 }
@@ -300,6 +300,7 @@ input[type="password"],
 input[type="number"],
 input[type="datetime-local"],
 input[type="search"],
+input[type="tel"],
 select,
 textarea {
   width: 100%;
@@ -325,6 +326,15 @@ textarea:focus {
 }
 .field {
   margin-bottom: 14px;
+}
+.inline-field {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.inline-field input {
+  flex: 1;
+  min-width: 180px;
 }
 .two {
   display: grid;
@@ -469,6 +479,61 @@ textarea:focus {
   height: 18px;
 }
 
+/* stops, stays and chargers along the way */
+.fieldgroup {
+  display: grid;
+  gap: 2px;
+}
+.fieldextra {
+  padding: 0 8px 4px 50px;
+  font-size: 0.86rem;
+}
+.extra-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 10px;
+  min-height: 44px;
+}
+.extra-row label {
+  margin: 0;
+  font-weight: 500;
+}
+.extra-row select {
+  flex: 1;
+  width: auto;
+  min-width: 170px;
+  min-height: 40px;
+  padding: 6px 10px;
+}
+.switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 40px;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+.switch i {
+  flex: none;
+  width: 40px;
+  height: 24px;
+  border-radius: 999px;
+  background: radial-gradient(circle at 12px 12px, var(--paint) 8px, #b5b5b5 9px);
+}
+.switch[aria-pressed="true"] i {
+  background: radial-gradient(circle at 28px 12px, var(--paint) 8px, var(--ink) 9px);
+}
+
 /* ---- grouped rows ---- */
 .rows {
   background: var(--card);
@@ -515,6 +580,17 @@ button.rowline:hover {
 }
 .rowline > svg:last-child {
   color: #9a9a9a;
+}
+.rowline.is-place {
+  grid-template-columns: 24px 1fr;
+  cursor: default;
+}
+.row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
 }
 .because {
   margin: 8px 4px 0;
@@ -620,6 +696,24 @@ details.more .panel {
 .choice span {
   color: var(--muted);
   font-size: 0.88rem;
+}
+.choice[disabled] {
+  cursor: progress;
+}
+/* an on or off switch rather than one of several */
+.choice.is-toggle {
+  grid-template-columns: 1fr 40px;
+}
+.choice.is-toggle i {
+  width: 40px;
+  height: 24px;
+  border: 0;
+  border-radius: 999px;
+  background: radial-gradient(circle at 12px 12px, var(--paint) 8px, #b5b5b5 9px);
+}
+.choice.is-toggle[aria-pressed="true"] i {
+  border: 0;
+  background: radial-gradient(circle at 28px 12px, var(--paint) 8px, var(--ink) 9px);
 }
 .choice i {
   width: 22px;
@@ -764,6 +858,123 @@ details.more .panel {
   margin-top: 6px;
 }
 
+/* ---- explore ---- */
+.explore-tools {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.explore-tools form {
+  display: flex;
+  gap: 8px;
+}
+.segments a {
+  display: grid;
+  place-items: center;
+  min-height: 38px;
+  padding: 0 18px;
+  border-radius: 999px;
+  font-weight: 600;
+  font-size: 0.9rem;
+  color: var(--muted);
+  text-decoration: none;
+}
+.segments a[aria-current] {
+  background: var(--ink);
+  color: var(--paint);
+}
+.tripcard .cardstats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 8px;
+}
+.cardstats svg {
+  display: inline;
+  width: 16px;
+  height: 16px;
+  margin: -3px 4px 0 0;
+  color: var(--stone);
+}
+.tripcard .tag {
+  color: var(--ink);
+  font-size: 0.78rem;
+}
+.sharelink {
+  text-decoration: none;
+}
+
+/* ---- ratings, suggestions and comments ---- */
+.share-link {
+  margin-top: 14px;
+}
+.share-link.is-closed label,
+.share-link.is-closed input {
+  color: var(--muted);
+  opacity: 0.6;
+}
+.stars {
+  display: flex;
+  gap: 2px;
+  margin: 6px 0 2px;
+}
+.stars button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: #c9c9c9;
+  cursor: pointer;
+}
+.stars button.is-on {
+  color: var(--stone);
+}
+.stars svg {
+  width: 30px;
+  height: 30px;
+}
+.kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+.panel .kinds .btn-quiet[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--paint);
+}
+.panel textarea {
+  background: var(--paint);
+  resize: vertical;
+}
+.comments {
+  margin-top: 12px;
+}
+.comments li {
+  background: var(--card);
+  border-radius: var(--r-card);
+  padding: 6px 14px 10px;
+  margin-bottom: 10px;
+}
+.comment-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.comment-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 40px;
+  margin-top: 4px;
+}
+.comments .btn-quiet {
+  background: var(--paint);
+}
+
 /* ---- trip view ---- */
 .tripbar {
   position: sticky;
@@ -776,6 +987,13 @@ details.more .panel {
   padding: calc(6px + env(safe-area-inset-top, 0px)) 12px 6px 4px;
   background: var(--ink);
   color: var(--paint);
+}
+.tripbar.is-plain {
+  grid-template-columns: 1fr;
+  padding-left: 16px;
+}
+.tripbar .byline {
+  display: block;
 }
 .tripbar .icon-btn:hover {
   background: rgb(255 255 255 / 0.16);
@@ -794,6 +1012,19 @@ details.more .panel {
 }
 .trip-detail {
   min-width: 0;
+}
+.trip-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.trip-actions .btn-quiet {
+  flex: 1;
+  width: auto;
+}
+.trip-actions .btn-quiet:first-child:nth-last-child(3) {
+  flex-basis: 100%;
 }
 .map {
   height: 34dvh;
@@ -1003,6 +1234,50 @@ details.more .panel {
 .grade.is-d {
   background: var(--low);
 }
+.stop-title {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.stop-icons {
+  display: flex;
+  flex: none;
+  gap: 4px;
+}
+.stop-icons svg {
+  width: 19px;
+  height: 19px;
+}
+.facts {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px 8px;
+  margin: 8px 0;
+}
+.facts.is-four {
+  grid-template-columns: 1fr 1fr;
+}
+.facts dt {
+  font-size: 0.74rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+.facts dd {
+  font-weight: 700;
+  white-space: nowrap;
+}
+@media (min-width: 420px) {
+  .facts.is-four {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
+.halt.is-end .facts dt {
+  color: rgb(255 255 255 / 0.8);
+}
+.tiles.is-two {
+  grid-template-columns: 1fr 1fr;
+}
 .tiles {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -1045,16 +1320,9 @@ details.more .panel {
   background: var(--stone);
   color: var(--ink);
 }
-.battery {
-  display: grid;
-  grid-template-columns: auto 1fr auto;
-  gap: 10px;
-  align-items: center;
-  margin: 10px 0 4px;
-  font-weight: 700;
-}
 .battery-bar {
   position: relative;
+  margin: 12px 0 10px;
   height: 14px;
   border: 2px solid var(--ink);
   border-radius: 4px;
@@ -1373,6 +1641,61 @@ details.more .panel {
 .reach span:last-child {
   text-align: right;
 }
+.car-photo {
+  position: relative;
+  margin: 0 0 8px;
+  aspect-ratio: 2 / 1;
+  background: var(--field);
+  border-radius: var(--r-control);
+  overflow: hidden;
+}
+.car-photo img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.car-photo figcaption {
+  position: absolute;
+  right: 6px;
+  bottom: 4px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: rgb(255 255 255 / 0.85);
+  color: var(--muted);
+  font-size: 0.68rem;
+}
+.photo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.photo-actions label {
+  margin: 0;
+}
+.photo-actions label:focus-within {
+  outline: 3px solid var(--stone);
+  outline-offset: 2px;
+}
+.photo-actions .is-busy {
+  opacity: 0.45;
+}
+.car .photo-actions .btn-quiet {
+  background: rgb(255 255 255 / 0.16);
+  color: var(--paint);
+}
+.car p.photo-error {
+  color: var(--ink);
+  margin: 0 0 12px;
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 .car-actions {
   display: flex;
   gap: 8px;
@@ -1422,6 +1745,20 @@ details.more .panel {
 @media (min-width: 900px) {
   .app.has-nav {
     padding-bottom: 0;
+  }
+  /* signed-out visitors have no top bar to sit under */
+  .app:not(.has-nav) {
+    --top-h: 0px;
+  }
+  .explore-tools {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .explore-tools form {
+    flex: 1;
+    max-width: 480px;
   }
   .tabbar {
     display: none;

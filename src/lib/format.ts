@@ -30,6 +30,12 @@ export function spanShort(minutes: number): string {
   return h === 0 ? `${m}m` : `${h}h ${String(m).padStart(2, "0")}m`;
 }
 
+/** A UTC timestamp as the date in India, "5 Dec 2026". The same on server and browser. */
+export function postedOn(isoUtc: string): string {
+  const d = new Date(Date.parse(isoUtc) + 5.5 * 36e5);
+  return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+}
+
 export const pc = (n: number) => `${Math.round(n)}%`;
 
 /** A device-local "YYYY-MM-DDTHH:MM" for the given date. */

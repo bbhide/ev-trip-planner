@@ -122,6 +122,77 @@ export const ReturnIcon = () => (
   </svg>
 );
 
+export const StarIcon = () => (
+  <svg {...solid}>
+    <path d="M12 2.500l2.900 6 6.600.900-4.800 4.600 1.200 6.500L12 17.400l-5.900 3.100 1.200-6.500-4.800-4.600 6.600-.900z" />
+  </svg>
+);
+
+export const ShareIcon = () => (
+  <svg {...line}>
+    <path d="M12 15V4M7.500 8L12 3.500 16.500 8" />
+    <path d="M5 12v7a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-7" />
+  </svg>
+);
+
+export const LinkIcon = () => (
+  <svg {...line}>
+    <path d="M10 14a4 4 0 0 0 5.700 0l3.200-3.200a4 4 0 0 0-5.700-5.700L12 6.300" />
+    <path d="M14 10a4 4 0 0 0-5.700 0l-3.200 3.200a4 4 0 0 0 5.700 5.700l1.200-1.200" />
+  </svg>
+);
+
+/** Explore tab: a compass. */
+export const CompassIcon = () => (
+  <svg {...solid}>
+    <path fillRule="evenodd" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm4.500 5.500-2.700 6.300-6.300 2.700 2.700-6.300 6.300-2.700zM12 10.700a1.300 1.300 0 1 0 0 2.600 1.300 1.300 0 0 0 0-2.600z" />
+  </svg>
+);
+
+/* What happens at a stop. */
+
+export const BoltIcon = () => (
+  <svg {...solid}>
+    <path d="M14 2 4 13.500h6.500L9.500 22 20 10h-6.800z" />
+  </svg>
+);
+
+/** Food: a fork and a knife. */
+export const FoodIcon = () => (
+  <svg {...solid}>
+    <path d="M5 2h1.600v6h1.100V2h1.600v6h1.100V2H12v7a3 3 0 0 1-2.200 2.900V22H7.200V11.900A3 3 0 0 1 5 9V2zM19 2v20h-2.600v-7H14V8c0-3.300 2.200-6 5-6z" />
+  </svg>
+);
+
+/** Overnight stay: a bed. */
+export const BedIcon = () => (
+  <svg {...solid}>
+    <path d="M2 4h2.500v10H11V8h7a4 4 0 0 1 4 4v8h-2.500v-3h-15v3H2V4z" />
+    <circle cx="7.800" cy="10.500" r="2.400" />
+  </svg>
+);
+
+/** Rest break: a cup. */
+export const CupIcon = () => (
+  <svg {...solid}>
+    <path fillRule="evenodd" d="M3 9h14v1h1.500a3.500 3.500 0 0 1 0 7h-2.100A7 7 0 0 1 3 14V9zm14 3v3h1.500a1.500 1.500 0 0 0 0-3H17zM3 20h14v2H3v-2zM6 2h2v5H6V2zm5 0h2v5h-2V2z" />
+  </svg>
+);
+
+/** The traveller's own charger: a house with a bolt. */
+export const HomeChargerIcon = () => (
+  <svg {...solid}>
+    <path fillRule="evenodd" d="M12 2 2 10.500V22h20V10.500L12 2zm1.200 6.500L8 15.200h3.200l-.600 4.800 5.400-7h-3.400z" />
+  </svg>
+);
+
+/** A stay without charging: a house. */
+export const HomeIcon = () => (
+  <svg {...solid}>
+    <path d="M12 2 2 10.500V22h7v-7h6v7h7V10.500z" />
+  </svg>
+);
+
 /** The app's mark: a kilometre stone. */
 export const BrandMark = () => (
   <svg width={22} height={26} viewBox="0 0 22 26" aria-hidden="true">

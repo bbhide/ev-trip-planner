@@ -3,16 +3,25 @@ import { DEFAULT_SETTINGS } from "./planner/defaults";
 import { applyElevation, buildProfile } from "./planner/energy";
 import { thinPath } from "./planner/geo";
 import { planTrip } from "./planner/plan";
-import type { LatLng, ProfilePoint, TripPlan, TripSettings, Vehicle } from "./planner/types";
+import type { LatLng, PlannedStay, ProfilePoint, TripPlan, TripSettings, Vehicle } from "./planner/types";
 import { fetchChargers, type ChargerSources } from "./providers/chargers";
 import { fetchRoutes } from "./providers/routing";
 import { fetchElevations } from "./providers/terrain";
 import { conditionsAt, fetchRouteWeather, type RouteWeather } from "./providers/weather";
 
+/** A point the traveller chose. The fields mean the same as on Place in trips.ts. */
+export interface PlanPoint extends LatLng {
+  label: string;
+  charger?: { kw: number };
+  stayMin?: number;
+  overnight?: boolean;
+}
+
 export interface PlanRequest {
-  origin: LatLng & { label: string };
-  destination: LatLng & { label: string };
-  via?: LatLng[];
+  origin: PlanPoint;
+  destination: PlanPoint;
+  /** Points to pass through. One with `stayMin` or `overnight` is also a stop. */
+  via?: PlanPoint[];
   vehicle: Vehicle;
   settings: Partial<TripSettings>;
   /** Look up the weather for the travel dates instead of one fixed temperature. */
@@ -65,13 +74,14 @@ function indexAtKm(profile: ProfilePoint[], km: number): number {
 /**
  * First guess at when the car passes each point, before any plan exists:
  * driving time stretched by 30% for stops, and cut into days by the hours
- * the traveller is willing to be on the road.
+ * the traveller is willing to be on the road. Time spent at places they asked
+ * to stay is added on top, counting a night as ten hours.
  */
-function roughClock(profile: ProfilePoint[], s: TripSettings): Clock {
+function roughClock(profile: ProfilePoint[], s: TripSettings, stays: PlannedStay[]): Clock {
   const depart = parseLocal(s.departAt);
   const dayStart = hhmm(s.dayStart);
   const dayEnd = hhmm(s.dayEnd);
-  return (km) => {
+  const driving: Clock = (km) => {
     let left = profile[indexAtKm(profile, km)].min * 1.3;
     let clock = depart;
     for (let day = 0; day < 6; day++) {
@@ -84,6 +94,8 @@ function roughClock(profile: ProfilePoint[], s: TripSettings): Clock {
     }
     return clock;
   };
+  return (km) =>
+    stays.reduce((t, p) => (p.km < km ? t + (p.overnight ? 600 : (p.stayMin ?? 0)) * MIN : t), driving(km));
 }
 
 /** When the car passes each point according to a finished plan. */
@@ -154,17 +166,25 @@ function summariseWeather(
 /** Plans every route alternative and returns them best first. */
 export async function planRoutes(req: PlanRequest): Promise<PlanResponse> {
   const base: TripSettings = { ...DEFAULT_SETTINGS, ...req.settings };
-  const points = [req.origin, ...(req.via ?? []), req.destination];
+  const via = req.via ?? [];
+  const points = [req.origin, ...via, req.destination];
+  const daysStaying = via.reduce((d, p) => d + (p.overnight ? 1 : (p.stayMin ?? 0) / 1440), 0);
   const routes = await fetchRoutes(points);
 
   const planned = await Promise.all(
     routes.map(async (route) => {
+      const stays = via.flatMap((p, i): PlannedStay[] => {
+        const km = route.viaKm?.[i];
+        if (km === undefined || (!p.overnight && !p.stayMin)) return [];
+        const { label, lat, lng, stayMin, overnight } = p;
+        return [{ label, lat, lng, km, chargerKw: p.charger?.kw, stayMin, overnight }];
+      });
       const flat = buildProfile(route, req.vehicle, base);
       const samples = flat.filter((_, i) => i % 180 === 0 || i === flat.length - 1);
       const [elev, found, weather] = await Promise.all([
         fetchElevations(flat),
         fetchChargers(route.path),
-        req.autoTemperature ? fetchRouteWeather(samples, base.departAt) : null,
+        req.autoTemperature ? fetchRouteWeather(samples, base.departAt, Math.ceil(daysStaying)) : null,
       ]);
       const build = (s: TripSettings, tempAtKm?: (km: number) => number) => {
         const p = buildProfile(route, req.vehicle, s, 0.5, tempAtKm);
@@ -180,11 +200,13 @@ export async function planRoutes(req: PlanRequest): Promise<PlanResponse> {
           vehicle: req.vehicle,
           settings: s,
           labels: { origin: req.origin.label, destination: req.destination.label },
+          stays,
+          chargeAtDestination: !!req.destination.charger,
         });
 
       // Temperature depends on when the car is where, and that depends on the
       // plan. Plan once with a rough timetable, then again with the real one.
-      let clock = roughClock(flat, base);
+      let clock = roughClock(flat, base, stays);
       let settings = base;
       let tempAtKm: ((km: number) => number) | undefined;
       let profile = build(base);
@@ -241,9 +263,12 @@ export async function planRoutes(req: PlanRequest): Promise<PlanResponse> {
   );
 
   // Feasible plans first; among them, least time plus a penalty for shaky chargers.
+  // Without any public charger there is no score to hold against the plan.
+  const shaky = (p: TripPlan) =>
+    p.events.some((e) => e.type === "charge" && !e.own) ? (100 - p.summary.avgChargerScore) * 3 : 0;
   const rank = (o: RoutePlan) =>
     o.plan.feasible
-      ? o.plan.summary.totalMin + (100 - o.plan.summary.avgChargerScore) * 3 + o.plan.relaxed.length * 60
+      ? o.plan.summary.totalMin + shaky(o.plan) + o.plan.relaxed.length * 60
       : Infinity;
   planned.sort((a, b) => rank(a.option) - rank(b.option));
   return {

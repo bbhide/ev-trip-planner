@@ -9,6 +9,8 @@ export interface User {
   id: number;
   email: string;
   name: string;
+  /** Normalised, such as +919876543210. Null for accounts that have not given one. Never shown to others. */
+  phone: string | null;
 }
 
 export function hashPassword(password: string): string {
@@ -54,7 +56,7 @@ export async function currentUser(): Promise<User | null> {
   if (!token) return null;
   const row = db()
     .prepare(
-      `SELECT u.id, u.email, u.name FROM sessions s JOIN users u ON u.id = s.user_id
+      `SELECT u.id, u.email, u.name, u.phone FROM sessions s JOIN users u ON u.id = s.user_id
        WHERE s.token_hash = ? AND s.expires_at > ?`,
     )
     .get(digest(token), Date.now()) as User | undefined;

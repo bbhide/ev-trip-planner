@@ -10,7 +10,7 @@ import {
 } from "./planner/brief";
 import type { TripEvent } from "./planner/types";
 import type { PlanResponse } from "./service";
-import { cleanOverrides, type Place, type PlannedTrip, type TripRequest } from "./trips";
+import { cleanOverrides, isChargerKw, isStayMin, type Place, type PlannedTrip, type TripRequest } from "./trips";
 import { vehicleName } from "./vehicles/catalog";
 
 /**
@@ -59,7 +59,7 @@ export interface AssistantInput {
   /** The trip currently open in the app, if any. */
   openTrip?: PlannedTrip | null;
   /** Places the traveller has named, such as Home or Work. */
-  savedPlaces?: (Place & { name: string })[];
+  savedPlaces?: (Place & { name: string; chargerKw?: number | null })[];
 }
 
 export interface AssistantDeps {
@@ -84,6 +84,7 @@ Working with the tools:
 - plan_trip needs a start, a destination and a departure time. If the departure time is missing, ask for it or propose 6:00 am on the day they mentioned and say that you assumed it.
 - To hit an arrival deadline, plan once, look at the arrival time, then re-plan with an adjusted departure. Two or three attempts are enough; tell them the departure time that works.
 - The planner picks roads on its own. To hold it to a particular highway, add places on that highway as via points.
+- If the traveller has their own charger somewhere on the way (home, a relative's house; saved places show charger_kw), add that place as a via point with charger_kw and how long they stop: stay_minutes, or overnight if they sleep there. A via point without stay_minutes or overnight is only driven through. If they can charge at the destination, set destination_has_charger_kw so the plan may arrive with less.
 - For a return journey, plan the same places in reverse. Unless they say they will charge at the destination, start from the battery level the outward plan arrives with (start_soc).
 - Each plan carries the weather met along the way and driving guidance per stretch (where to hold back, where there is charge to spare). Use those when asked how to drive or what the weather does; do not invent your own figures.
 - If a plan comes back infeasible, read its warnings, tell the traveller what the gap is, and try the obvious alternative (another route option, a via point, a higher charge limit) before giving up.
@@ -103,6 +104,19 @@ const placeSchema = {
   },
   required: ["label", "lat", "lng"],
   additionalProperties: false,
+};
+
+const viaSchema = {
+  ...placeSchema,
+  properties: {
+    ...placeSchema.properties,
+    charger_kw: {
+      type: "number",
+      description: "The traveller's own charger here, 1-22 kW. Wall socket about 3, home charger 7.2, three-phase 11",
+    },
+    stay_minutes: { type: "number", description: "How long they stop here, 5-1440. Leave out to drive through" },
+    overnight: { type: "boolean", description: "true if they sleep here and leave the next morning" },
+  },
 };
 
 type Tool = Anthropic.Beta.BetaTool;
@@ -148,7 +162,11 @@ export const TOOLS: Tool[] = [
       properties: {
         origin: placeSchema,
         destination: placeSchema,
-        via: { type: "array", items: placeSchema, description: "Places to pass through, in order" },
+        via: { type: "array", items: viaSchema, description: "Places to pass through or stop at, in order" },
+        destination_has_charger_kw: {
+          type: "number",
+          description: "Power of a charger the traveller can use at the destination, 1-22 kW. Leave out if there is none",
+        },
         depart_at: { type: "string", description: "Local departure time, YYYY-MM-DDTHH:MM" },
         overrides: {
           type: "object",
@@ -204,7 +222,7 @@ export function summarisePlan(result: PlanResponse) {
       charging_hours: hours(s.chargeMin),
       arrival_battery_pct: pct(s.arrivalSoc),
       full_charge_range_km: Math.round(s.rangeKm),
-      average_charger_score: Math.round(s.avgChargerScore),
+      average_charger_score: charges.some((c) => !c.own) ? Math.round(s.avgChargerScore) : null,
       limits_loosened: plan.relaxed,
       warnings: plan.warnings,
       rest_breaks: plan.events.filter((e) => e.type === "break").length,
@@ -226,11 +244,19 @@ export function summarisePlan(result: PlanResponse) {
         advice: [l.headline, ...l.notes],
       })),
       charging_stops: charges.map((c) => ({
+        kind: !c.own
+          ? "public charger"
+          : c.placed.score.kw === undefined
+            ? "stay without a charger"
+            : "traveller's own charger",
         km: Math.round(c.placed.km),
         charger: c.placed.charger.name,
         address: c.placed.charger.address,
         power_kw: c.placed.score.kw ?? null,
-        score: c.placed.score.score,
+        // True when the source did not list power and this is the network's usual figure.
+        power_is_estimate: !!c.placed.score.kwEstimated,
+        // Nobody rates a private charger, so there is no score to quote.
+        score: c.own ? null : c.placed.score.score,
         score_reasons: c.placed.score.reasons.slice(0, 3),
         last_review_days_ago: c.placed.score.lastReviewDays ?? null,
         arrive: c.arriveAt,
@@ -255,7 +281,18 @@ export function summarisePlan(result: PlanResponse) {
 function stateBlock(input: AssistantInput): string {
   const car = input.cars.find((c) => c.id === input.garageId) ?? input.cars[0];
   const derived = briefToSettings(input.brief);
-  const place = (p?: Place | null) => (p ? { label: p.label, lat: p.lat, lng: p.lng } : null);
+  // Same field names as plan_trip takes, so a plan can be repeated unchanged.
+  const place = (p?: Place | null) =>
+    p
+      ? {
+          label: p.label,
+          lat: p.lat,
+          lng: p.lng,
+          charger_kw: p.charger?.kw,
+          stay_minutes: p.stayMin,
+          overnight: p.overnight,
+        }
+      : null;
   const state = {
     now: input.now,
     traveller: input.userName,
@@ -274,7 +311,11 @@ function stateBlock(input: AssistantInput): string {
       purpose: `${input.brief.goal} (${GOALS[input.brief.goal].label})`,
       effects: derived.because,
     },
-    saved_places: (input.savedPlaces ?? []).map((p) => ({ name: p.name, ...place(p) })),
+    saved_places: (input.savedPlaces ?? []).map((p) => ({
+      name: p.name,
+      ...place(p),
+      charger_kw: p.chargerKw ?? null,
+    })),
     trip_form: {
       origin: place(input.draft.origin),
       destination: place(input.draft.destination),
@@ -309,6 +350,26 @@ function asPlace(v: unknown): Place | null {
 }
 
 class ToolInputError extends Error {}
+
+function asChargerKw(v: unknown, field: string): Place["charger"] {
+  if (v === undefined || v === null) return undefined;
+  if (!isChargerKw(v)) throw new ToolInputError(`${field} must be a number from 1 to 22.`);
+  return { kw: v };
+}
+
+/** A via point: a place, plus what happens there. */
+function asVia(v: unknown): Place {
+  const place = asPlace(v);
+  if (!place || !isObj(v)) throw new ToolInputError("Every via point needs label, lat and lng.");
+  const charger = asChargerKw(v.charger_kw, "charger_kw");
+  if (charger) place.charger = charger;
+  if (v.stay_minutes !== undefined && v.stay_minutes !== null) {
+    if (!isStayMin(v.stay_minutes)) throw new ToolInputError("stay_minutes must be a number from 5 to 1440.");
+    place.stayMin = Math.round(v.stay_minutes);
+  }
+  if (v.overnight === true) place.overnight = true;
+  return place;
+}
 
 // ---- the loop --------------------------------------------------------------
 
@@ -378,14 +439,15 @@ export async function runAssistant(
         throw new ToolInputError("origin and destination need label, lat and lng. Use find_place first.");
       if (typeof raw.depart_at !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(raw.depart_at))
         throw new ToolInputError("depart_at must look like 2026-12-05T06:00.");
-      const via = Array.isArray(raw.via) ? raw.via.map(asPlace) : [];
-      if (via.some((p) => !p)) throw new ToolInputError("Every via point needs label, lat and lng.");
+      const via = Array.isArray(raw.via) ? raw.via.map(asVia) : [];
+      const charger = asChargerKw(raw.destination_has_charger_kw, "destination_has_charger_kw");
+      if (charger) destination.charger = charger;
       const o = isObj(raw.overrides) ? raw.overrides : {};
       emit({ type: "status", text: "Planning the drive: route, chargers and stops" });
       const trip = await deps.runTrip({
         origin,
         destination,
-        via: via as Place[],
+        via,
         departAt: raw.depart_at.slice(0, 16),
         garageId: input.garageId,
         brief,
